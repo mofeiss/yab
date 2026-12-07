@@ -187,7 +187,7 @@ struct TabBar: View {
         guard browser.spacesShown, browser.showsShared(browser.spaceID) else { return [] }
         return Array(browser.tabs.prefix { $0.everywhere != nil })
     }
-    private static var pinStride: CGFloat { Metrics.pinWidth + Metrics.tabGap }
+    private static var pinStride: CGFloat { Metrics.tabMinWidth }
     /// The stroke between the kept and today's: only with something kept to
     /// part them from, a kept tab or an empty folder of yours, as `layout`
     /// and the coming row (StripItem) lay it. The column's line heads
@@ -203,8 +203,8 @@ struct TabBar: View {
     private var aheadWidth: CGFloat {
         let pins = ahead
         guard !pins.isEmpty else { return 0 }
-        let editing = pins.contains { $0.id == browser.editingTab } ? Self.fieldRoom - Metrics.pinWidth : 0
-        return CGFloat(pins.count) * Self.pinStride + KeptDivider.width + Metrics.tabGap + editing
+        let editing = pins.contains { $0.id == browser.editingTab } ? Self.fieldRoom - Metrics.tabMinWidth : 0
+        return CGFloat(pins.count) * Self.pinStride + KeptDivider.width + 2 * Metrics.tabGap + editing
     }
     /// A pin ahead of the capsule edited as an address: the field it grows
     /// into, whatever the strip's width, which is worked out from it.
@@ -262,7 +262,7 @@ struct TabBar: View {
                     HStack(spacing: Metrics.tabGap) {
                         let pins = ahead
                         if !pins.isEmpty {
-                            aheadPins(pins)
+                            HStack(spacing: 0) { aheadPins(pins) }
                             KeptDivider()
                         }
                         SpaceCapsule(browser: browser, plan: CapsulePlan.strip(name: browser.space.name), up: false)
@@ -335,6 +335,7 @@ struct TabBar: View {
                                     // capsule closes after it with the air
                                     // the folder's own pill has on the left.
                                     let closesCapsule = closing.contains(tab.id)
+                                    let gap = fixedGap(after: tab, in: browser.tabs)
                                     if tab.id == firstToday {
                                         emptyPills(widths: widths, moving: moving)
                                         let going = dragging != nil && moving[Folders.line] == nil
@@ -425,7 +426,7 @@ struct TabBar: View {
                                     }
                                     .modifier(FolderPillPlace(place: place,
                                                               gap: closesCapsule && (place?.more ?? 0) == 0 ? Self.capsuleEnd + Self.capsuleGap
-                                                                                 : Metrics.tabGap))
+                                                                                 : gap))
                                     .shadow(color: .black.opacity(lift ? 0.14 : 0), radius: lift ? 12 : 0, y: lift ? 4 : 0) // design: the held tab's lift, as it was, moved outside the folder's clip
                                     // The held tab under the pointer; the others
                                     // where they will be once it is let go.
@@ -439,8 +440,8 @@ struct TabBar: View {
                                     .overlay(alignment: .trailing) {
                                         // FolderPillPlace includes the empty gap after the pill.
                                         // Keep it a title-bar handle, outside the tab's gesture.
-                                        if place?.shown != false {
-                                            DragStrip().frame(width: Metrics.tabGap)
+                                        if place?.shown != false && gap > 0 {
+                                            DragStrip().frame(width: gap)
                                         }
                                     }
                                     .gesture(reorder(tab: tab, index: index,
@@ -732,6 +733,13 @@ struct TabBar: View {
         return out
     }
 
+    private func fixedGap(after tab: Tab, in tabs: [Tab]) -> CGFloat {
+        guard tab.kept, tab.pin == nil, folders.place(of: tab) == nil,
+              let index = tabs.firstIndex(where: { $0.id == tab.id }), index + 1 < tabs.count else { return Metrics.tabGap }
+        let next = tabs[index + 1]
+        return next.kept && next.pin == nil && folders.place(of: next) == nil ? 0 : Metrics.tabGap
+    }
+
     /// A folder's pill, shut as well as open: as wide as its name.
     private func folderWidth(_ folder: Folders.Folder) -> CGFloat {
         StripWidths.pillWidth(folder.nest?.name ?? Folders.title(folder.id))
@@ -756,7 +764,7 @@ struct TabBar: View {
         ForEach(Array(pins.enumerated()), id: \.element.id) { index, tab in
             let lift = aheadHeld == tab.id || aheadResting == tab.id
             TabPill(browser: browser, prefs: browser.prefs, tab: tab, live: tab.id == browser.activeID,
-                    width: Metrics.pinWidth, room: Self.fieldRoom, lifted: lift,
+                    width: Metrics.tabMinWidth, room: Self.fieldRoom, lifted: lift,
                     hangs: tab.id == browser.activeID && hangs, close: { browser.shut(tab) })
                 .equatable()
                 .shadow(color: .black.opacity(lift ? 0.14 : 0), radius: lift ? 12 : 0, y: lift ? 4 : 0) // design: the held tab's lift, as the run's
@@ -1096,7 +1104,7 @@ struct TabBar: View {
             if tab.id != out, let place = folders.place(of: tab), place.more > 0 {
                 x += Metrics.tabGap + StripWidths.moreWidth
             }
-            x += closing.contains(tab.id) ? Self.capsuleEnd + Self.capsuleGap : Metrics.tabGap
+            x += closing.contains(tab.id) ? Self.capsuleEnd + Self.capsuleGap : fixedGap(after: tab, in: order)
         }
         if kept, !lined { empties() }
         return (tabs, made)
@@ -1724,6 +1732,8 @@ struct TabBar: View {
             } else { outer += 1; pills += 1 }
         }
         fixed += CGFloat(max(0, pills - 1)) * Metrics.tabGap
+        fixed += CGFloat(closingTabs.count) * (Self.capsuleEnd + Self.capsuleGap - Metrics.tabGap)
+        fixed -= browser.tabs.reduce(CGFloat.zero) { $0 + (fixedGap(after: $1, in: browser.tabs) == 0 ? Metrics.tabGap : 0) }
         if stroked { fixed += KeptDivider.width + Metrics.tabGap }
         var widths = StripWidths.solve(room: room(in: strip), outer: outer, inner: 0,
                                        fixed: fixed, activeInside: false,
@@ -1732,8 +1742,8 @@ struct TabBar: View {
         // given: the row is as wide as what the tabs come to.
         widths.content = fixed + browser.tabs.reduce(0) { total, tab in
             // A tab inside a shut folder is not in the row.
-            guard tab.pin == nil, folders.place(of: tab)?.shown != false else { return total }
-            return total + tabWidth(tab, place: folders.place(of: tab), widths: widths)
+            guard tab.pin == nil, !tab.kept, folders.place(of: tab) == nil else { return total }
+            return total + tabWidth(tab, place: nil, widths: widths)
         }
         return widths
     }
@@ -2585,7 +2595,7 @@ private struct TabPill: View, Equatable {
     /// its share of what is left.
     private var span: CGFloat {
         if editing { return min(340, room) }
-        return pinned ? Metrics.pinWidth : width
+        return width
     }
 
     var body: some View {
@@ -2598,8 +2608,10 @@ private struct TabPill: View, Equatable {
                     } else {
                         keyed(16, room: 7, lettered: !((glyph == .icons || tab.customMark != nil) && tab.displayIcon != nil)) {
                             PinNumber(browser: browser, tab: tab, size: 12, tint: color) {
-                                if glyph == .icons || tab.customMark != nil, let icon = tab.displayIcon {
-                                    Mark(icon: icon, letter: tab.pin ?? tab.monogram, size: 16)
+                                if tab.displayIcon == nil {
+                                    Mark(icon: nil, letter: tab.monogram, size: width == Metrics.tabMinWidth ? 20 : 16, fallback: "globe")
+                                } else if glyph == .icons || tab.customMark != nil, let icon = tab.displayIcon {
+                                    Mark(icon: icon, letter: tab.pin ?? tab.monogram, size: width == Metrics.tabMinWidth ? 20 : 16)
                                 } else {
                                     Text(tab.pin ?? tab.monogram)
                                         .font(.system(size: 12, weight: .medium))
@@ -2629,7 +2641,13 @@ private struct TabPill: View, Equatable {
         }
         // Inside a folder the ground is a square around the mark, well inside
         // the folder's own outline, top and bottom most of all.
-        .background { ground.padding(.vertical, nested ? (Density.current.tab - Metrics.tabNested) / 2 : 0) }
+        .background {
+            if !nested && (tab.kept || pinned && width == Metrics.tabMinWidth) {
+                ground.frame(width: Density.current.tab - 4, height: Density.current.tab - 4)
+            } else {
+                ground.padding(.vertical, nested ? (Density.current.tab - Metrics.tabNested) / 2 : 0)
+            }
+        }
         // The open tab of a page on this Mac's own server (DevMode.swift).
         .overlay { if live && tab.isDev { DevTape() } }
         // Where the tab stands, for a page's question to hang from, its
@@ -2702,9 +2720,9 @@ private struct TabPill: View, Equatable {
                         PinNumber(browser: browser, tab: tab, size: 12, tint: color) {
                             // A folder's tab keeps its page's colors: the
                             // capsule already says it is not in front.
-                            Mark(icon: (glyph == .icons || tab.customMark != nil) ? tab.displayIcon : nil, letter: tab.monogram, size: 15,
-                                 dim: nested ? false : tab.asleep,
-                                 fallback: glyph == .icons ? "globe" : nil)
+                            Mark(icon: (glyph == .icons || tab.customMark != nil) ? tab.displayIcon : nil, letter: tab.monogram, size: tab.kept && !nested ? 20 : 15,
+                                 dim: nested || tab.kept ? false : tab.asleep,
+                                 fallback: glyph == .icons || tab.displayIcon == nil ? "globe" : nil)
                         }
                     }
                 }
@@ -2839,15 +2857,15 @@ private struct TabPill: View, Equatable {
             // A folder's tab has a ground of its own once its page is open,
             // and a brighter one while it is the tab in front: the folder's
             // wash stays the same shade, so the two never read as one.
-            if live {
+            if live || hovering {
                 SelectionPlate(corner: plateCorner, state: .selected, prefs: browser.prefs, strip: true)
-            } else if !tab.asleep || hovering {
+            } else if !tab.asleep {
                 // A step up from the capsule, so the three read apart as
                 // three: the folder's own ground, a tab open in it, and the
                 // tab in front, which is white.
-                SelectionPlate(corner: plateCorner, state: hovering ? .hover : .picked,
+                SelectionPlate(corner: plateCorner, state: .picked,
                                prefs: browser.prefs, strip: true)
-                .opacity(hovering ? 1 : 0.65)
+                .opacity(0.65)
             }
         } else if let joint, !pinned {
             JointGround(joint: joint, lit: live || paired, hovering: hovering, reading: live && paired && !editing ? tab.reading : 0, gap: Metrics.tabGap, across: true, front: paired, prefs: browser.prefs)
@@ -2873,11 +2891,18 @@ private struct TabPill: View, Equatable {
                         .clipShape(RoundedRectangle(cornerRadius: SideBar.radius, style: .continuous)) // design: a tab's row (Density.radius)
                 }
             }
+        } else if hovering && (tab.kept || pinned && width == Metrics.tabMinWidth) {
+            SelectionPlate(corner: plateCorner, state: .selected, prefs: browser.prefs, strip: true)
         } else if picked {
             // Picked alongside the open one: its gray, lighter, a pin's
             // resting ground is already that light, so a picked pin gets the
             // open one's whole.
             SelectionPlate(corner: plateCorner, state: pinned ? .selected : .picked, prefs: browser.prefs, strip: true)
+        } else if pinned, width == Metrics.tabMinWidth {
+            if !tab.asleep {
+                SelectionPlate(corner: plateCorner, state: .picked, prefs: browser.prefs, strip: true)
+                    .opacity(0.65)
+            }
         } else if pinned {
             // A letter with nothing behind it reads as debris. A pinned tab
             // keeps a faint ground of its own so the block of them reads as
@@ -2892,6 +2917,7 @@ private struct TabPill: View, Equatable {
             // hover.
             SelectionPlate(corner: plateCorner, state: hovering ? .hover : .picked,
                            prefs: browser.prefs, strip: true)
+                .opacity(hovering ? 1 : 0.65)
         } else if hovering {
             SelectionPlate(corner: plateCorner, state: .hover)
         }
