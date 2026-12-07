@@ -106,6 +106,7 @@ final class FormRelay: NSObject, PageScriptReceiving {
                 if let rect = body["rect"] as? [String: Double],
                    let x = rect["x"], let y = rect["y"], let w = rect["w"], let h = rect["h"] {
                     tab?.fieldQuery = body["typed"] as? String ?? ""
+                    tab?.fieldNamePicker = body["namePicker"] as? String
                     tab?.fieldSecret = body["secret"] as? Bool ?? false
                     tab?.fieldFresh = body["fresh"] as? Bool ?? false
                     tab?.fieldEmpty = body["empty"] as? Bool ?? true

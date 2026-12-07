@@ -6963,10 +6963,11 @@ final class Browser: NSObject, ObservableObject, Relaying {
             }
             lowering?.cancel()
             // A box emptied after a pick is asking for the list again.
-            if pickedInto == tab.id, tab.fieldEmpty { pickedInto = nil }
+            if pickedInto == tab.id, tab.fieldEmpty || tab.fieldNamePicker == "open" { pickedInto = nil }
+            if tab.fieldNamePicker == "open" { tab.fieldNamePicker = nil }
             // A password box that already holds one, filled or typed, has
             // nothing left to offer: the list comes back once it is emptied.
-            if tab.fieldSecret, !tab.fieldEmpty {
+            if tab.fieldNamePicker == "quiet" || (tab.fieldSecret && !tab.fieldEmpty) {
                 if suggesting?.tab == tab.id { suggesting = nil }
                 if fieldPlate?.tab == tab.id { fieldPlate = nil }
                 return

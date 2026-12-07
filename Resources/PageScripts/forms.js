@@ -98,6 +98,11 @@
     return null;
   }
 
+  function loginPassword(box) {
+    var key = /^(api[-_ ]?key)$/i;
+    return !box.closest('[inert]') && !key.test(box.id) && !key.test(box.name) && !partial(box);
+  }
+
   function pair(anchor, within) {
     var focused = anchor || inside(document.activeElement);
     if (focused) learn(focused);
@@ -105,11 +110,11 @@
     var boxes = boxesIn(scope, 'input[type="password"]');
     var pass = null;
     // Focus in the second of two sign-ins must never fill the first one.
-    if (focused && boxes.indexOf(focused) >= 0 && seen(focused) && !partial(focused)) pass = focused;
+    if (focused && boxes.indexOf(focused) >= 0 && seen(focused) && loginPassword(focused)) pass = focused;
     for (var p = 0; !pass && p < boxes.length; p++) {
       var b = boxes[p];
       var r = b.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0 && !partial(b)) { pass = b; break; }
+      if (r.width > 0 && r.height > 0 && loginPassword(b)) { pass = b; break; }
     }
     if (!pass) return null;
     scope = formOf(pass) || component(pass);
@@ -119,6 +124,7 @@
       if (all[i] === pass) break;
       var kind = (all[i].type || 'text').toLowerCase();
       if (kind !== 'text' && kind !== 'email' && kind !== 'tel') continue;
+      if (all[i].closest('[inert]')) continue;
       var visible = seen(all[i]);
       var auto = (all[i].getAttribute('autocomplete') || '').toLowerCase().split(/\s+/);
       if (auto.indexOf('username') >= 0 && (visible || all[i].value)) said = all[i];
@@ -208,7 +214,7 @@
     var passwords = 0;
     for (var i = 0; i < boxes.length; i++) {
       var box = boxes[i];
-      if (!visible(box)) continue;
+      if (!visible(box) || box.closest('[inert]')) continue;
       passwords++;
       if ((box.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/).indexOf('new-password') >= 0) return true;
       if (/new|confirm|repeat|verify/i.test((box.name || '') + ' ' + (box.id || ''))) return true;
@@ -219,11 +225,11 @@
       var primary = /^H[123]$/.test(word.tagName) ||
         ((word.tagName === 'BUTTON' || word.tagName === 'INPUT') && word.type === 'submit');
       var said = word.innerText || word.value || word.textContent || '';
-      return primary && visible(word) && /sign\s*in|log\s*in/i.test(said);
+      return primary && !word.closest('[inert]') && visible(word) && /sign\s*in|log\s*in/i.test(said);
     });
     for (var j = 0; j < words.length; j++) {
       var word = words[j];
-      if (!visible(word) || (signingIn && word.tagName === 'BUTTON' && word.type !== 'submit')) continue;
+      if (word.closest('[inert]') || !visible(word) || (signingIn && word.tagName === 'BUTTON' && word.type !== 'submit')) continue;
       var said = word.innerText || word.value || word.textContent || '';
       if (/sign\s*up|register|create\s*(an?\s*)?(account|password)|reset\s*(your\s*)?password|change\s*(your\s*)?password/i.test(said)) return true;
     }
@@ -248,7 +254,7 @@
     var inputs = boxesIn(scope, 'input, textarea, select'), names = 0;
     for (var i = 0; i < inputs.length; i++) {
       var input = inputs[i], kind = (input.type || 'text').toLowerCase();
-      if (!visible(input) || input.disabled || input.readOnly) continue;
+      if (input.closest('[inert]') || !visible(input) || input.disabled || input.readOnly) continue;
       if (['text', 'email', 'tel', 'number', 'url', 'textarea', 'select-one', 'select-multiple'].indexOf(kind) >= 0) names++;
     }
     if (names > 1) return false;
@@ -259,6 +265,13 @@
     // name, so that step never filled by itself.
     return !both || !!(!both.pass.value && !both.pass.disabled && !both.pass.readOnly &&
       (!both.user || both.user.value || (!both.user.disabled && !both.user.readOnly)));
+  }
+
+  var filledNames = new WeakMap(), openName = null;
+  function putName(box, value) {
+    openName = null;
+    filledNames.set(box, value);
+    put(box, value);
   }
 
   function put(box, value) {
@@ -561,10 +574,10 @@
       var account = both ? ((both.user && both.user.value) || pageAccount(both.pass)) : '';
       if (account && account.trim().toLowerCase() !== user.trim().toLowerCase()) return false;
       if (both) {
-        if (both.user && !both.user.value) put(both.user, user);
+        if (both.user && !both.user.value) putName(both.user, user);
         put(both.pass, password);
       } else {
-        put(box, user);
+        putName(box, user);
       }
       return true;
     },
@@ -574,13 +587,14 @@
         // The name step: the name now, the password on the next page.
         var name = lone(inside(document.activeElement));
         if (!name) return false;
-        put(name, user);
+        putName(name, user);
         return true;
       }
       // An account picked is the whole name: a few letters typed to find
       // it, or another name in the box, are replaced. A box the page filled
       // and keeps out of sight (Google's) is the page's own.
-      if (both.user && user && both.user.value !== user && (!both.user.value || seen(both.user))) put(both.user, user);
+      openName = null;
+      if (both.user && user && both.user.value !== user && (!both.user.value || seen(both.user))) putName(both.user, user);
       put(both.pass, password);
       return true;
     },
@@ -601,7 +615,7 @@
       var boxes = boxesIn(scope, 'input[type="password"]'), n = 0;
       for (var i = 0; i < boxes.length; i++) {
         var r = boxes[i].getBoundingClientRect();
-        if (r.width <= 0 || r.height <= 0 || boxes[i].value || boxes[i].disabled || boxes[i].readOnly || partial(boxes[i])) continue;
+        if (r.width <= 0 || r.height <= 0 || boxes[i].value || boxes[i].disabled || boxes[i].readOnly || !loginPassword(boxes[i])) continue;
         put(boxes[i], password);
         n++;
       }
@@ -984,7 +998,7 @@
   // What was said last, and where the caret was then: a scroll's frame
   // that would say the same again says nothing.
   var said = null, saidAt = undefined, hung = true, saidBox = false;
-  function caret(scrolled) {
+  function caret(scrolled, clickedName) {
     var el = inside(document.activeElement);
     learn(el);
     var both = el && el.matches && el.matches('input') ? pair(el) : null;
@@ -1001,6 +1015,10 @@
     // What is in a name box so far, to narrow the list by. A password
     // box narrows nothing.
     if (box && (!both || box === both.user)) typed = box.value || '';
+    var filledName = !!typed && filledNames.get(box) === typed;
+    if (!filledName || box !== openName) openName = null;
+    var requested = filledName && clickedName === box;
+    if (requested) openName = box;
     if (box) { secret = !!both && box === both.pass; empty = !box.value; }
     var fresh = secret && freshPassword(formOf(box) || component(box));
     // Who a password step is for, as the page itself says it: the name
@@ -1040,7 +1058,8 @@
       typing: editable(at),
       rect: rect,
       dark: rect ? dark : null,
-      typed: typed,
+      typed: openName ? '' : typed,
+      namePicker: requested ? 'open' : filledName && !openName ? 'quiet' : null,
       secret: secret,
       fresh: fresh,
       empty: empty,
@@ -1076,6 +1095,21 @@
     said = words;
     window.webkit.messageHandlers.yabForms.postMessage(message);
   }
+
+  // A press that started on an already filled name, not the first click
+  // whose focus just caused the empty form to fill.
+  var pressedName = null;
+  document.addEventListener('mousedown', function (e) {
+    var target = e.composedPath()[0];
+    pressedName = e.isTrusted && e.button === 0 && !e.ctrlKey && filledNames.has(target) &&
+      target.value && filledNames.get(target) === target.value ? target : null;
+  }, true);
+  document.addEventListener('click', function (e) {
+    var target = e.composedPath()[0];
+    if (e.isTrusted && target === pressedName && target === inside(document.activeElement)) caret(false, target);
+    pressedName = null;
+  }, true);
+  document.addEventListener('focusout', function () { openName = null; }, true);
 
   if (framed) {
     var early = window.__yabFormsSoon && window.__yabFormsSoon.take();

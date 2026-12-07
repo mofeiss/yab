@@ -72,6 +72,7 @@ struct PasswordAutofillTests {
 extension PasswordAutofillTests {
     private final class Messages: NSObject, WKScriptMessageHandler {
         var focus: [String: Any]?
+        var openedName: [String: Any]?
         var submit: [String: Any]?
         var settled = 0
         var loads = 0
@@ -82,7 +83,9 @@ extension PasswordAutofillTests {
             case "load":
                 loads += 1
                 MainActor.assumeIsolated { loadFrame?(message.frameInfo) }
-            case "focus": focus = body
+            case "focus":
+                focus = body
+                if body["namePicker"] as? String == "open" { openedName = body }
             case "submit": submit = body
             case "settled": settled += 1
             default: break
@@ -163,6 +166,42 @@ extension PasswordAutofillTests {
         #expect(try await web.evaluateJavaScript("window.sent") as? Int == 0)
     }
 
+    @Test @MainActor func onlyAPressOnTheFilledNameAsksForAllAccounts() async throws {
+        let (web, messages) = try await Self.page(Self.signIn)
+        let window = NSWindow(contentRect: web.bounds, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = web
+        defer { window.contentView = nil; window.close() }
+        let focus = try await Self.focus("name", in: web, messages: messages)
+        try #require(await Self.fill(web, focus: focus))
+        _ = try await Self.focus("pass", in: web, messages: messages)
+        let again = try await Self.focus("name", in: web, messages: messages)
+        #expect(again["namePicker"] as? String == "quiet")
+        _ = try await web.evaluateJavaScript("""
+        const box = document.getElementById('name');
+        for (const type of ['input','mousedown','mouseup','click']) box.dispatchEvent(new MouseEvent(type, {bubbles:true}));
+        true
+        """)
+        _ = try await Self.focus("pass", in: web, messages: messages)
+        #expect(messages.openedName == nil)
+        let rect = try #require(again["rect"] as? [String: Double])
+        let y = try #require(rect["y"]) + 4
+        let point = web.convert(CGPoint(x: try #require(rect["x"]) + 4,
+                                        y: web.isFlipped ? y : web.bounds.height - y), to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
+            if type == .leftMouseDown { web.mouseDown(with: event) } else { web.mouseUp(with: event) }
+        }
+        for _ in 0..<100 where messages.openedName == nil { try await Task.sleep(for: .milliseconds(25)) }
+        let opened = try #require(messages.openedName)
+        #expect(opened["typed"] as? String == "")
+        #expect(opened["empty"] as? Bool == false)
+        #expect(opened["automatic"] as? Bool == false)
+        #expect(try await web.evaluateJavaScript("document.getElementById('pass').value") as? String == "päss ' \" ${unexecuted}")
+    }
+
     /// A canvas that can't give a pixel, as when the GPU process is busy or
     /// coming back (getImageData threw InvalidStateError after 15 s in the
     /// 0.0.30-again gate's N-Z shard): the box the caret went into is still
@@ -189,6 +228,28 @@ extension PasswordAutofillTests {
         _ = try await web.evaluateJavaScript("document.getElementById('pass').value = ''")
         #expect(await Self.fill(web, focus: focus))
         #expect(try await web.evaluateJavaScript("document.getElementById('name').value") as? String == "FIRST@example.com")
+    }
+
+    @Test @MainActor func loginWithAnInertKeyPanelFillsOnlyTheAccount() async throws {
+        let html = """
+        <form><div role="tabpanel" id="account"><input id="username"><input type="password" id="pass"></div>
+        <div role="tabpanel" id="keypanel" inert><input type="password" id="apikey"></div>
+        <button>Login</button></form>
+        """
+        let (web, messages) = try await Self.page(html)
+        let focus = try await Self.focus("pass", in: web, messages: messages)
+        #expect(focus["fresh"] as? Bool == false)
+        #expect(focus["automatic"] as? Bool == true)
+        #expect(await Self.fill(web, focus: focus, user: "fixture", password: "fixture-secret"))
+        #expect(try await web.evaluateJavaScript("username.value === 'fixture' && pass.value === 'fixture-secret' && apikey.value === ''") as? Bool == true)
+        _ = try await web.evaluateJavaScript("account.inert = true; keypanel.inert = false; apikey.focus(); true")
+        let refused = await withCheckedContinuation { go in
+            web.evaluateInYab(Tab.fillScript(user: "fixture", password: "fixture-secret")) {
+                go.resume(returning: $0 as? Bool == false)
+            }
+        }
+        #expect(refused)
+        #expect(try await web.evaluateJavaScript("apikey.value === ''") as? Bool == true)
     }
 
     @Test @MainActor func secondaryAndHiddenSignupActionsLeaveTheLoginAvailable() async throws {

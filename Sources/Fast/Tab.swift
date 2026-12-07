@@ -2646,6 +2646,7 @@ final class Tab: ObservableObject, Identifiable, Relaying {
     /// What the name box under the caret holds so far, to narrow the list of
     /// accounts by. Empty in a password box.
     @ObservationIgnored var fieldQuery = ""
+    @ObservationIgnored var fieldNamePicker: String?
     /// Whether that box is the password one, and whether it is still empty.
     @ObservationIgnored var fieldSecret = false
     /// That password box takes a new password (a sign-up, a change): the
@@ -2775,6 +2776,7 @@ final class Tab: ObservableObject, Identifiable, Relaying {
                       case .success(let value) = result, let at = value as? [String: Any],
                       let fx = at["x"] as? Double, let fy = at["y"] as? Double
                 else { return }
+                self.fieldNamePicker = body["namePicker"] as? String
                 self.fieldDark = dark ?? at["dark"] as? Bool
                 self.fieldFocused(box.offsetBy(dx: fx, dy: fy))
             }
