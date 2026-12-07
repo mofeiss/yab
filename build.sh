@@ -175,6 +175,15 @@ else
   USER_DISPLAY_NAME="Yab"
   BUNDLE_ID="dev.serafim.fast"
 fi
+# YAB_SHIPPING_IDENTITY=1 gives this build the id the app that ships has,
+# so it reads that app's folder, WebKit stores, settings and keychain items
+# instead of standing beside it: for working on a browser you then use as
+# your own. One app with that id runs at a time, so quit the other first.
+if [ "${YAB_SHIPPING_IDENTITY:-}" = 1 ] && [ "$STEP" = app ]; then
+  BUNDLE_ID="dev.serafim.fast"
+  USER_DISPLAY_NAME="Yab"
+  echo "identity: the app that ships ($BUNDLE_ID)" >&2
+fi
 APP="build/$DISPLAY_NAME.app"
 VERSION="$(tr -d '[:space:]' < VERSION)"
 # A build number that only ever goes up, so the updater can tell newer from
