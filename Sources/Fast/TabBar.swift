@@ -1676,10 +1676,10 @@ struct TabBar: View {
         for tab in browser.tabs where tab.pin == nil {
             if let place = folders.place(of: tab) {
                 if place.shown {
-                    // Inside a folder's capsule a tab is its mark alone, the
-                    // smallest tab there is: what is in the folder, not a tab
-                    // beside it.
-                    fixed += Metrics.tabMinWidth
+                    // Inside a folder's capsule a tab is its mark alone, and
+                    // smaller than the smallest tab: what is in the folder,
+                    // not a tab beside it.
+                    fixed += Metrics.tabNested
                     pills += 1
                     if place.more > 0 { fixed += StripWidths.moreWidth; pills += 1 }
                 }
@@ -2363,8 +2363,10 @@ enum StripItem: Identifiable {
             case .tab(let tab, let folder):
                 if tab.pin != nil {
                     fixed += Metrics.pinWidth
-                } else if folder != nil || tab.kept {
-                    // A folder's own tab, and a kept one: its mark alone.
+                } else if folder != nil {
+                    fixed += Metrics.tabNested
+                } else if tab.kept {
+                    // A kept tab is its mark alone too, a size up.
                     fixed += Metrics.tabMinWidth
                 } else {
                     outer += 1
@@ -2387,8 +2389,10 @@ enum StripItem: Identifiable {
     static func width(_ tab: Tab, folder: Bool, active: Bool, widths: StripWidths) -> CGFloat {
         if tab.pin != nil { return Metrics.pinWidth }
         // A kept tab, and any tab inside a folder, is its mark alone: the
-        // smallest tab, so a capsule reads as what is in it.
-        if tab.kept || folder { return Metrics.tabMinWidth }
+        // smallest tab, so a capsule reads as what is in it. A folder's tab
+        // is smaller still, its ground inside the folder's wash.
+        if folder { return Metrics.tabNested }
+        if tab.kept { return Metrics.tabMinWidth }
         let share = active ? widths.activeOuter : widths.outer
         return min(share, StripWidths.titleWidth(tab.awayFromHome ? tab.awayLabel : tab.rowLabel))
     }
@@ -2589,7 +2593,9 @@ private struct TabPill: View, Equatable {
                 loose
             }
         }
-        .background { ground.padding(nested ? NestedWash.rim : 0) }
+        // Inside a folder the ground is a square around the mark, well inside
+        // the folder's own outline, top and bottom most of all.
+        .background { ground.padding(.vertical, nested ? (Density.current.tab - Metrics.tabNested) / 2 : 0) }
         // The open tab of a page on this Mac's own server (DevMode.swift).
         .overlay { if live && tab.isDev { DevTape() } }
         // Where the tab stands, for a page's question to hang from, its
@@ -2660,13 +2666,26 @@ private struct TabPill: View, Equatable {
                         Ring()
                     } else {
                         PinNumber(browser: browser, tab: tab, size: 12, tint: color) {
-                            Mark(icon: (glyph == .icons || tab.customMark != nil) ? tab.displayIcon : nil, letter: tab.monogram, size: 15, dim: tab.asleep,
+                            // A folder's tab keeps its page's colors: the
+                            // capsule already says it is not in front.
+                            Mark(icon: (glyph == .icons || tab.customMark != nil) ? tab.displayIcon : nil, letter: tab.monogram, size: 15,
+                                 dim: nested ? false : tab.asleep,
                                  fallback: glyph == .icons ? "globe" : nil)
                         }
                     }
                 }
             }
             .frame(width: 16, height: 16)
+            // A page open here and not the one in front: a dot under its
+            // mark, as a space's capsule says it has tabs open.
+            .overlay(alignment: .bottom) {
+                if nested, !tab.asleep, !live {
+                    Circle().fill(Color(nsColor: .systemGreen))
+                        .frame(width: 5, height: 5)
+                        .offset(y: 12.5)
+                        .allowsHitTesting(false)
+                }
+            }
             .padding(.vertical, Density.current.tabPad)
             .frame(width: span)
             // Down to its mark: the panel hangs from the tab itself.
@@ -2792,7 +2811,13 @@ private struct TabPill: View, Equatable {
 
     @ViewBuilder
     private var ground: some View {
-        if let joint, !pinned {
+        if nested {
+            // Inside a folder's wash the tab's own ground is a shade of ink,
+            // not a second wash: the one in front darker than the rest, and
+            // every one of them a little, so a run of them reads evenly.
+            RoundedRectangle(cornerRadius: plateCorner, style: .continuous)
+                .fill(Palette.ink.opacity(live ? 0.12 : hovering ? 0.07 : 0.04))
+        } else if let joint, !pinned {
             JointGround(joint: joint, lit: live || paired, hovering: hovering, reading: live && paired && !editing ? tab.reading : 0, gap: Metrics.tabGap, across: true, front: paired, prefs: browser.prefs)
         } else if live {
             // In reading mode the gray fills from the left as you read down. It is

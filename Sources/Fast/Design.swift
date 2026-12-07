@@ -511,6 +511,10 @@ enum Metrics {
     static let tabWidth: CGFloat = 186
     static let tabTitled: CGFloat = 80
     static let tabMinWidth: CGFloat = 36
+    /// A tab inside an open folder: its mark and 3.5 of air each side, so a
+    /// run of them sits a quarter of a mark apart, and its own ground stays
+    /// well inside the folder's wash.
+    static let tabNested: CGFloat = 22
     static let tabGap: CGFloat = 2
     /// A pinned tab is a square the height of the row, holding one letter:
     /// a tab's height and two (Density.tab).
