@@ -26,7 +26,9 @@ fi
 
 # Quit the browser this replaces, and let it write what it has.
 if running; then
-  osascript -e "tell application id \"$BUNDLE\" to quit" >/dev/null 2>&1 || true
+  # By path: the copy there now may be a build with another id, and it is
+  # the one that has to go.
+  osascript -e "tell application \"$APP\" to quit" >/dev/null 2>&1 || true
   for _ in $(seq 1 40); do
     running || break
     sleep 0.25
@@ -39,8 +41,11 @@ fi
 
 YAB_SHIPPING_IDENTITY=1 ./build.sh
 
-# The build is whole before what is installed is touched.
+# The build is whole, and is the app that ships rather than the one beside
+# it, before what is installed is touched.
 test -x "$BUILT/Contents/MacOS/yab"
+test "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$BUILT/Contents/Info.plist")" = "$BUNDLE" \
+  || { echo "$BUILT is not $BUNDLE: nothing installed" >&2; exit 1; }
 rm -rf "$APP"
 ditto "$BUILT" "$APP"
 open "$APP"
