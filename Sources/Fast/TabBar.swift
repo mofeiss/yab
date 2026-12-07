@@ -2402,12 +2402,14 @@ private struct StripEndDoors: View {
             if browser.shareSpot == .strip {
                 ShareChip(browser: browser, tab: browser.active)
             }
-            if let tab = site { capture(tab) }
             UpdateButton(browser: browser, place: .strip)
             HoardSlot(hoard: browser.hoard, place: .strip)
             if let tab = site {
+                // The pinned extensions part the updates from the site's own
+                // doors, the camera among them: the row's end is one group.
                 BandPins(quiet: false, tab: tab)
-                SiteControlsDoor(browser: browser, tab: tab, side: Door.side, glyph: 11.5)
+                capture(tab)
+                SiteControlsDoor(browser: browser, tab: tab, side: Door.side, glyph: 11, stroke: nil)
                 if browser.canHost(tab) { split(tab) }
             }
             if let tab = browser.active {
