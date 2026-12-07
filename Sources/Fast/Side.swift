@@ -3436,7 +3436,8 @@ struct PinPairMarks: View {
     }
 
     private func mark(_ tab: Tab, _ side: CGFloat) -> some View {
-        Mark(icon: (glyph == .icons || tab.customMark != nil) ? tab.displayIcon : nil, letter: tab.monogram, size: side)
+        Mark(icon: (glyph == .icons || tab.customMark != nil) ? tab.displayIcon : nil, letter: tab.monogram, size: side,
+             fallback: glyph == .icons ? "globe" : nil)
             .opacity(tab.pairRest ? 0.32 : 1)
             .saturation(tab.pairRest ? 0 : 1)
             .animation(.easeOut(duration: 0.18), value: tab.pairRest)
@@ -3568,7 +3569,8 @@ private struct PairChip: View {
                 TabMark(tab: tab, sky: browser.keySky, size: 14, tint: color,
                         unpark: { [browser, tab] in browser.unparkOffer(tab) }, dotInset: 1) {
                     PinNumber(browser: browser, tab: tab, size: 11, tint: color) {
-                        Mark(icon: (prefs.glyph == .icons || tab.customMark != nil) ? tab.displayIcon : nil, letter: tab.monogram, size: 14, dim: tab.asleep)
+                        Mark(icon: (prefs.glyph == .icons || tab.customMark != nil) ? tab.displayIcon : nil, letter: tab.monogram, size: 14, dim: tab.asleep,
+                             fallback: prefs.glyph == .icons ? "globe" : nil)
                     }
                     .frame(width: 14, height: 14)
                 }
@@ -3827,7 +3829,8 @@ struct SideRow: View {
                             } else {
                                 // Its number while ⌘ is held, as a pin's (KeyNumbers).
                                 PinNumber(browser: browser, tab: tab, size: SideBar.mark * 12 / 16, tint: color) {
-                                    Mark(icon: tab.displayIcon, letter: tab.monogram, size: SideBar.mark)
+                                    Mark(icon: tab.displayIcon, letter: tab.monogram, size: SideBar.mark,
+                                         fallback: glyph == .icons ? "globe" : nil)
                                 }
                                 .frame(width: SideBar.mark, height: SideBar.mark)
                             }

@@ -1483,13 +1483,11 @@ struct Mark: View {
                     .frame(width: size, height: size)
                     .clipShape(RoundedRectangle(cornerRadius: corner ?? size * 0.22, style: .continuous))
             } else if let fallback {
+                // The globe alone: a site with no icon of its own needs no
+                // plate behind it to read as one.
                 Symbol(fallback, size: size * 0.68)
                     .foregroundStyle(Palette.muted(on: tone))
                     .frame(width: size, height: size)
-                    .background(
-                        RoundedRectangle(cornerRadius: corner ?? size * 0.22, style: .continuous)
-                            .fill(Palette.ink.opacity(0.06))
-                    )
             } else {
                 Text(letter)
                     .font(.system(size: size * 0.56, weight: .medium))
