@@ -1676,16 +1676,23 @@ struct TabBar: View {
         for tab in browser.tabs where tab.pin == nil {
             if let place = folders.place(of: tab) {
                 if place.shown {
-                    inner += 1
+                    // Inside a folder's capsule a tab is its mark alone, the
+                    // smallest tab there is: what is in the folder, not a tab
+                    // beside it.
+                    fixed += Metrics.tabMinWidth
                     pills += 1
                     if place.more > 0 { fixed += StripWidths.moreWidth; pills += 1 }
                 }
+            } else if tab.kept {
+                // A kept tab is its mark alone until it is let go.
+                fixed += Metrics.tabMinWidth
+                pills += 1
             } else { outer += 1; pills += 1 }
         }
         fixed += CGFloat(max(0, pills - 1)) * Metrics.tabGap
         if stroked { fixed += KeptDivider.width + Metrics.tabGap }
-        var widths = StripWidths.solve(room: room(in: strip), outer: outer, inner: inner,
-                                       fixed: fixed, activeInside: browser.active.map { folders.place(of: $0)?.shown == true } ?? false,
+        var widths = StripWidths.solve(room: room(in: strip), outer: outer, inner: 0,
+                                       fixed: fixed, activeInside: false,
                                        activeOutside: browser.active.map { $0.pin == nil && folders.place(of: $0) == nil } ?? false)
         // A tab is as wide as its title, never wider than the share it was
         // given: the row is as wide as what the tabs come to.
@@ -2356,9 +2363,9 @@ enum StripItem: Identifiable {
             case .tab(let tab, let folder):
                 if tab.pin != nil {
                     fixed += Metrics.pinWidth
-                } else if folder != nil {
-                    inner += 1
-                    if tab.id == active { activeInside = true }
+                } else if folder != nil || tab.kept {
+                    // A folder's own tab, and a kept one: its mark alone.
+                    fixed += Metrics.tabMinWidth
                 } else {
                     outer += 1
                     if tab.id == active { activeOutside = true }
@@ -2366,8 +2373,8 @@ enum StripItem: Identifiable {
             }
         }
         fixed += CGFloat(max(0, items.count - 1)) * Metrics.tabGap
-        var widths = StripWidths.solve(room: room, outer: outer, inner: inner, fixed: fixed,
-                                       activeInside: activeInside, activeOutside: activeOutside)
+        var widths = StripWidths.solve(room: room, outer: outer, inner: 0, fixed: fixed,
+                                       activeInside: false, activeOutside: activeOutside)
         widths.content = fixed + items.reduce(0) { total, item in
             guard case .tab(let tab, let folder) = item else { return total }
             return total + width(tab, folder: folder != nil, active: tab.id == active, widths: widths)
@@ -2379,8 +2386,10 @@ enum StripItem: Identifiable {
     /// the share of the room it was given. A pin is its square.
     static func width(_ tab: Tab, folder: Bool, active: Bool, widths: StripWidths) -> CGFloat {
         if tab.pin != nil { return Metrics.pinWidth }
-        let share = folder ? (active ? widths.activeInner : widths.inner)
-                           : (active ? widths.activeOuter : widths.outer)
+        // A kept tab, and any tab inside a folder, is its mark alone: the
+        // smallest tab, so a capsule reads as what is in it.
+        if tab.kept || folder { return Metrics.tabMinWidth }
+        let share = active ? widths.activeOuter : widths.outer
         return min(share, StripWidths.titleWidth(tab.awayFromHome ? tab.awayLabel : tab.rowLabel))
     }
 }
@@ -2580,7 +2589,7 @@ private struct TabPill: View, Equatable {
                 loose
             }
         }
-        .background { ground }
+        .background { ground.padding(nested ? NestedWash.rim : 0) }
         // The open tab of a page on this Mac's own server (DevMode.swift).
         .overlay { if live && tab.isDev { DevTape() } }
         // Where the tab stands, for a page's question to hang from, its
@@ -2775,6 +2784,12 @@ private struct TabPill: View, Equatable {
     /// Wide enough to say a share waiting on it in words.
     private var worded: Bool { span >= ShareWaiting.fits }
 
+    /// In an open folder's capsule the tab's own ground stands a rim in
+    /// from the capsule and concentric with it, so the two outlines never
+    /// touch: the tab reads as what is in the folder, not as a second folder.
+    private var nested: Bool { tab.nest != nil || Folders.shared.place(of: tab) != nil }
+    private var plateCorner: CGFloat { nested ? max(Radius.small, SideBar.radius - NestedWash.rim) : SideBar.radius }
+
     @ViewBuilder
     private var ground: some View {
         if let joint, !pinned {
@@ -2784,7 +2799,7 @@ private struct TabPill: View, Equatable {
             // the one thing in the window that says how far in you are, and
             // it says it without adding anything to the window.
             ZStack(alignment: .leading) {
-                SelectionPlate(corner: SideBar.radius, state: .selected, prefs: browser.prefs, strip: true)
+                SelectionPlate(corner: plateCorner, state: .selected, prefs: browser.prefs, strip: true)
                 // Not on a pinned square, nor a tab down to its mark. Thirty
                 // points of gray filling from the left behind a single letter
                 // says nothing about anything, it needs the width of a title
@@ -2805,14 +2820,14 @@ private struct TabPill: View, Equatable {
             // Picked alongside the open one: its gray, lighter, a pin's
             // resting ground is already that light, so a picked pin gets the
             // open one's whole.
-            SelectionPlate(corner: SideBar.radius, state: pinned ? .selected : .picked, prefs: browser.prefs, strip: true)
+            SelectionPlate(corner: plateCorner, state: pinned ? .selected : .picked, prefs: browser.prefs, strip: true)
         } else if pinned {
             // A letter with nothing behind it reads as debris. A pinned tab
             // keeps a faint ground of its own so the block of them reads as
             // one thing; under the pointer it comes a step up.
-            SelectionPlate(corner: SideBar.radius, state: .resting(hovering: hovering))
+            SelectionPlate(corner: plateCorner, state: .resting(hovering: hovering))
         } else if hovering {
-            SelectionPlate(corner: SideBar.radius, state: .hover)
+            SelectionPlate(corner: plateCorner, state: .hover)
         }
     }
 
