@@ -330,6 +330,11 @@ struct TabBar: View {
                                     // is drawn over it.
                                     let becoming = held ? plan.flatMap { $0.pinned == (tab.pin != nil) ? nil : $0.pinned } : nil
                                     let place = folders.place(of: tab)
+                                    // The last tab its folder shows: the
+                                    // capsule closes after it with the air
+                                    // the folder's own pill has on the left.
+                                    let closesCapsule = place.flatMap { folders.folder($0.folder) }
+                                        .map { closesFolder($0, tab) } ?? false
                                     if tab.id == firstToday {
                                         emptyPills(widths: widths, moving: moving)
                                         let going = dragging != nil && moving[Folders.line] == nil
@@ -418,7 +423,8 @@ struct TabBar: View {
                                                 .allowsHitTesting(false)
                                         }
                                     }
-                                    .modifier(FolderPillPlace(place: place, gap: Metrics.tabGap))
+                                    .modifier(FolderPillPlace(place: place,
+                                                              gap: Metrics.tabGap + (closesCapsule ? Self.capsuleEnd : 0)))
                                     .shadow(color: .black.opacity(lift ? 0.14 : 0), radius: lift ? 12 : 0, y: lift ? 4 : 0) // design: the held tab's lift, as it was, moved outside the folder's clip
                                     // The held tab under the pointer; the others
                                     // where they will be once it is let go.
@@ -703,6 +709,18 @@ struct TabBar: View {
         }
     }
 
+    /// The air an open folder's capsule leaves after its last tab: the
+    /// folder's own pill has 11 on its left, and the row's own gap is the
+    /// rest of it.
+    private static let capsuleEnd: CGFloat = 9
+
+    /// The last tab an open folder shows: the one the capsule closes after.
+    private func closesFolder(_ folder: Folders.Folder, _ tab: Tab) -> Bool {
+        guard folders.isOpen(folder.id) else { return false }
+        if (folders.place(of: tab)?.more ?? 0) > 0 { return true }
+        return folder.members.last == tab.id
+    }
+
     /// A folder's pill, shut as well as open: as wide as its name.
     private func folderWidth(_ folder: Folders.Folder) -> CGFloat {
         StripWidths.pillWidth(folder.nest?.name ?? Folders.title(folder.id))
@@ -827,8 +845,10 @@ struct TabBar: View {
             guard folders.isOpen(folder.id) || !shown.isEmpty else { continue }
             let arriving = folder.nest?.id == plan?.nest && !carried
                 ? dragging.flatMap { layout.tabs[$0] }.map { $0 + widths.inner } : nil
+            // The capsule closes after its last tab with the air the folder's
+            // own pill has on its left, so the two ends of the wash match.
             let end = max(start + folderWidth(folder),
-                          max(shown.max() ?? 0, arriving ?? 0))
+                          max(shown.max() ?? 0, arriving ?? 0)) + Self.capsuleEnd
             spans.append(CapsuleSpan(id: folder.id, start: start, width: end - start))
         }
         for nest in folders.empties where nest.open {
@@ -1060,6 +1080,9 @@ struct TabBar: View {
             let width = pinned ? Metrics.pinWidth
                 : widths.map { StripItem.width(tab, folder: folderTab, active: tab.id == browser.activeID, widths: $0) } ?? each
             x += width + Metrics.tabGap
+            if let folder = folders.place(of: tab).flatMap({ folders.folder($0.folder) }), closesFolder(folder, tab) {
+                x += Self.capsuleEnd
+            }
             if tab.id != out, let place = folders.place(of: tab), place.more > 0 {
                 x += StripWidths.moreWidth + Metrics.tabGap
             }
@@ -2679,10 +2702,14 @@ private struct TabPill: View, Equatable {
             // A page open here and not the one in front: a dot under its
             // mark, as a space's capsule says it has tabs open.
             .overlay(alignment: .bottom) {
-                if nested, !tab.asleep, !live {
+                // A kept tab always has its ground, so the dot is how it says
+                // its page is open; inside a folder the same dot says it too.
+                if (nested || tab.kept), !tab.asleep, !live {
                     Circle().fill(Color(nsColor: .systemGreen))
                         .frame(width: 5, height: 5)
-                        .offset(y: 12.5)
+                        // Inside a folder the capsule is the folder's own
+                        // height, so its dot sits higher than a kept tab's.
+                        .offset(y: nested ? 9 : 12.5)
                         .allowsHitTesting(false)
                 }
             }
@@ -2812,11 +2839,13 @@ private struct TabPill: View, Equatable {
     @ViewBuilder
     private var ground: some View {
         if nested {
-            // Inside a folder's wash the tab's own ground is a shade of ink,
-            // not a second wash: the one in front darker than the rest, and
-            // every one of them a little, so a run of them reads evenly.
-            RoundedRectangle(cornerRadius: plateCorner, style: .continuous)
-                .fill(Palette.ink.opacity(live ? 0.12 : hovering ? 0.07 : 0.04))
+            // Inside a folder's wash only the tab in front has a ground, a
+            // shade of ink rather than a second wash: the others are their
+            // marks alone, as a folder's contents.
+            if live || hovering {
+                RoundedRectangle(cornerRadius: plateCorner, style: .continuous)
+                    .fill(Palette.ink.opacity(live ? 0.12 : 0.07))
+            }
         } else if let joint, !pinned {
             JointGround(joint: joint, lit: live || paired, hovering: hovering, reading: live && paired && !editing ? tab.reading : 0, gap: Metrics.tabGap, across: true, front: paired, prefs: browser.prefs)
         } else if live {
