@@ -970,8 +970,10 @@ struct SiteControlsDoor: View {
     var corner: CGFloat = Radius.control
     var glyph: CGFloat = 11.5
     /// The sliders' line, the weight of the doors beside them: the band's
-    /// camera and the plate's link.
-    var stroke: CGFloat = 1.5
+    /// camera and the plate's link. None where the door stands smaller than
+    /// the band's, as in the row of tabs: a 1.5 line on an 11 glyph is heavy
+    /// beside the doors there.
+    var stroke: CGFloat? = 1.5
     @ObservedObject private var state = SiteControlsState.shared
     /// The window's sign-in's extensions (ExtensionSignIns).
     @ObservedObject private var here = ExtensionsHere.shared
@@ -994,7 +996,9 @@ struct SiteControlsDoor: View {
             if let tab, browser.active?.id != tab.id { browser.focus(tab) }
             ExtensionPanel.shared.toggle(tab: tab, browser: browser, page: .main, from: box.view)
         } label: {
-            Symbol(live ?? "slider.horizontal.2.square", size: live == nil ? glyph : glyph - 1, weight: .medium,
+            // Three sliders, unboxed: the square the sliders used to stand
+            // in read heavier than every door beside it.
+            Symbol(live ?? "slider.horizontal.3", size: live == nil ? glyph : glyph - 1, weight: .medium,
                    stroke: live == nil ? stroke : nil)
                 .foregroundStyle(live != nil ? Color.red : open || hovering ? Palette.ink : Palette.muted(on: tone))
                 .frame(width: side, height: side)
