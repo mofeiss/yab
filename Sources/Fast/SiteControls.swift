@@ -996,10 +996,11 @@ struct SiteControlsDoor: View {
             if let tab, browser.active?.id != tab.id { browser.focus(tab) }
             ExtensionPanel.shared.toggle(tab: tab, browser: browser, page: .main, from: box.view)
         } label: {
-            // Three sliders, unboxed: the square the sliders used to stand
-            // in read heavier than every door beside it.
-            Symbol(live ?? "slider.horizontal.3", size: live == nil ? glyph : glyph - 1, weight: .medium,
-                   stroke: live == nil ? stroke : nil)
+            // The sliders with no square round them: the same drawing set
+            // and line as the camera and Split View beside it. Boxed, they
+            // read heavier than every door in the row.
+            Symbol(live ?? "slider.horizontal.2", size: live == nil ? glyph : glyph - 1,
+                   weight: .medium, stroke: live == nil ? stroke : nil)
                 .foregroundStyle(live != nil ? Color.red : open || hovering ? Palette.ink : Palette.muted(on: tone))
                 .frame(width: side, height: side)
                 .background(RoundedRectangle(cornerRadius: corner, style: .continuous)
