@@ -692,6 +692,8 @@ struct PasswordsPage: View {
                 SettingsSwitch("Offer to save passwords", isOn: offer.enabled ? $prefs.savesPasswords : .constant(false))
                     .disabled(!offer.enabled).settingsAnchor("save-passwords")
                 SettingsSwitch("Fill in passwords", isOn: $prefs.fillsPasswords).settingsAnchor("fill")
+                SettingsSwitch("Suggest email addresses", isOn: $prefs.suggestsEmails).settingsAnchor("suggest-emails")
+                SettingsSwitch("Suggest strong passwords", isOn: $prefs.suggestsStrongPasswords).settingsAnchor("suggest-strong-passwords")
                 SettingsSwitch("Ask for \(Vault.proof) before filling", isOn: $prefs.provesToFill).settingsAnchor("prove")
                 // Off and still until Apple grants the browser passkeys entitlement:
                 // a switch that reads on but can't work looks broken.

@@ -14,7 +14,12 @@ struct PasswordAutofillTests {
         let chosen = PasswordAutofill.login(in: [recent, imported, older], secret: false, empty: true,
                                            account: nil, named: nil)
         #expect(chosen == recent)
-        #expect(PasswordAutofill.login(in: [imported], secret: true, empty: true, account: nil, named: nil) == nil)
+    }
+
+    @Test func importedLoginWithoutUsageDateCanAutofill() {
+        #expect(PasswordAutofill.login(in: [imported], secret: false, empty: true, account: nil, named: nil) == imported)
+        #expect(PasswordAutofill.login(in: [recent, imported], secret: true, empty: true,
+                                      account: imported.user, named: nil) == imported)
     }
 
     @Test func aTypedAccountWinsOverRecencyAndAnEarlierNameStep() {

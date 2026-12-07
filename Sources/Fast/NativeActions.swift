@@ -225,6 +225,8 @@ struct NativeSetting {
     }
 
     static var all: [Self] { kept + [
+        boolean("suggest-emails", "Suggest email addresses", \.suggestsEmails),
+        boolean("suggest-strong-passwords", "Suggest strong passwords", \.suggestsStrongPasswords),
         choice("theme", "Theme", \.look, values: Look.allCases.map(\.rawValue)),
         boolean("sidebar", "Tabs in a sidebar", \.sidebar),
         choice("sidebar-side", "Sidebar side", \.sideFlank, values: ["left", "right"]),

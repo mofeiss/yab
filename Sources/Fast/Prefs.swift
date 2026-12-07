@@ -795,6 +795,14 @@ final class Preferences: ObservableObject, Relaying {
         willSet { relay.send(\.fillsPasswords, newValue) }
         didSet { store.set(fillsPasswords, forKey: "passwords.fill") }
     }
+    var suggestsEmails: Bool {
+        willSet { relay.send(\.suggestsEmails, newValue) }
+        didSet { store.set(suggestsEmails, forKey: "passwords.suggestEmails") }
+    }
+    var suggestsStrongPasswords: Bool {
+        willSet { relay.send(\.suggestsStrongPasswords, newValue) }
+        didSet { store.set(suggestsStrongPasswords, forKey: "passwords.suggestStrong") }
+    }
     /// Settings › Passwords › Use Yab's passwords (`passwords.yab`, this
     /// Mac only). Off: Yab offers, fills and saves nothing, and agents
     /// don't use what it keeps; connected password managers still work.
@@ -1245,6 +1253,8 @@ final class Preferences: ObservableObject, Relaying {
         uploadsInFinder = store.bool(forKey: "uploads.finder")
         savesPasswords = store.object(forKey: "passwords.save") as? Bool ?? true
         fillsPasswords = store.object(forKey: "passwords.fill") as? Bool ?? true
+        suggestsEmails = store.object(forKey: "passwords.suggestEmails") as? Bool ?? false
+        suggestsStrongPasswords = store.object(forKey: "passwords.suggestStrong") as? Bool ?? false
         usesYabPasswords = store.object(forKey: "passwords.yab") as? Bool ?? true
         codesFromMail = store.bool(forKey: "codes.mail")
         codesFromTexts = store.bool(forKey: "codes.texts")

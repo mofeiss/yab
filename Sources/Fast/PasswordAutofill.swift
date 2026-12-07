@@ -1,15 +1,13 @@
 import Foundation
 
-// The last account actually used here, unless the page already names one.
-// Imported passwords with no usage date remain choices in the account list.
+// Prefer the most recently used matching account when usage dates are available.
 enum PasswordAutofill {
     static func login(in logins: [Login], secret: Bool, empty: Bool,
                       account: String?, named: String?) -> Login? {
         guard empty else { return nil }
         let identity = secret ? nonempty(account) ?? nonempty(named) : nil
         let matching = logins.filter {
-            !$0.password.isEmpty && $0.used != nil &&
-                (identity == nil || normal($0.user) == identity)
+            !$0.password.isEmpty && (identity == nil || normal($0.user) == identity)
         }
         return matching.max { ($0.used ?? .distantPast) < ($1.used ?? .distantPast) }
     }

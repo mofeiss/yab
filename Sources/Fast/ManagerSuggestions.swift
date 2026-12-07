@@ -575,7 +575,7 @@ extension Browser {
         }
         if !framed, !passkeysOnly, Store.testing, let staged = lists.staged { managers = staged }
         // A new password made here goes in through the page's script.
-        let fresh = !framed && !passkeysOnly && tab.fieldSecret && tab.fieldFresh
+        let fresh = prefs.suggestsStrongPasswords && !framed && !passkeysOnly && tab.fieldSecret && tab.fieldFresh
         let box = (tab.fieldDocument ?? "") + "/" + (tab.fieldIdentity ?? "")
         if fresh, lists.generated[box] == nil { lists.generated[box] = SuggestRows.strongPassword() }
         let offer = ChromiumWebAuthn.offer(for: tab)
@@ -587,7 +587,7 @@ extension Browser {
             here: loginSpace(tab), spaces: loginSpaceNames,
             // Only once the managers have said they have nothing here, so
             // an address doesn't flash before their login comes in.
-            emails: !framed && !passkeysOnly && tab.fieldEmail && !lists.isLooking(Vault.registrable(host)) ? lists.emails() : [],
+            emails: prefs.suggestsEmails && !framed && !passkeysOnly && tab.fieldEmail && !lists.isLooking(Vault.registrable(host)) ? lists.emails() : [],
             typed: tab.fieldQuery,
             // A pending conditional get's passkeys, on a box marked webauthn,
             // and Chrome's footer for another device's.
