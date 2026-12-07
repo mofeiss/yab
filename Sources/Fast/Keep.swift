@@ -396,9 +396,10 @@ extension Browser {
                 defer { PasswordSaveDecision.endSave(login) }
                 var kept = true
                 do {
-                    try await adapter.save(host: login.host, user: login.user, password: login.password)
+                    let origin = (login.clear ? "http://" : "https://") + login.host
+                    try await adapter.save(origin: origin, user: login.user, password: login.password)
                     if manager == PasswordManagers.apple {
-                        PasswordSaveDecision.remember(host: login.host, user: login.user, password: login.password)
+                        PasswordSaveDecision.remember(host: login.host, user: login.user, password: login.password, clear: login.clear)
                     }
                 } catch {
                     kept = false

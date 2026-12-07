@@ -698,8 +698,8 @@ actor ApplePasswords {
         let answer = try await request(5, qid: "CmdGetPassword4LoginName", url: host,
                                        ["ACT": 2, "URL": host, "USR": user], wait: 120, maySend: mayRead)
         let entries = Self.entries(answer)
-        let entry = entries.first { ($0["sites"] as? [String] ?? []).contains(host) && $0["USR"] as? String == user }
-            ?? entries.first { $0["USR"] as? String == user } ?? entries.first
+        guard let origin = ManagerVault.storedOrigin(host) else { throw Failure.unexpected }
+        let entry = entries.first { $0["USR"] as? String == user && ManagerVault.matches($0["sites"] as? [String] ?? [], origin: origin) }
         guard let password = entry?["PWD"] as? String, password != "Not Included" else { throw Failure.unexpected }
         return password
     }
@@ -786,7 +786,8 @@ actor ApplePasswords {
             throw failure
         } catch {
             Self.log.error("save: no readable reply, reading the list")
-            guard let kept = try? await logins(for: host), kept.contains(where: { $0.user == user }) else { throw error }
+            guard let origin = ManagerVault.storedOrigin(host), let kept = try? await logins(for: host),
+                  kept.contains(where: { $0.user == user && ManagerVault.matches($0.sites, origin: origin) }) else { throw error }
         }
     }
 }
@@ -816,17 +817,20 @@ struct AppleVault: ManagerAdapter {
         return .needsApproval
     }
 
-    func logins(for host: String) async throws -> [ManagerVault.Login] {
+    /// The helper uses a hostname for ordinary HTTPS sites. Preserve the
+    /// full origin where the protocol or port is significant.
+    private func helperAddress(_ origin: String) -> String {
+        origin.hasPrefix("https://") && URL(string: origin)?.port == nil ? String(origin.dropFirst(8)) : origin
+    }
+
+    func logins(for origin: String) async throws -> [ManagerVault.Login] {
         guard await passwords.isPaired else { throw ManagerVault.Failure.locked }
+        let host = helperAddress(origin)
         let found = try await passwords.logins(for: host)
-        return ManagerVault.tidy(found.map { entry in
-            // Apple's paired helper returned this login for the host asked,
-            // including its shared-credential associations. Keep those sites
-            // and the queried host, so the final fill admission does not
-            // reject an entry before its password is requested from that host.
-            let urls = ManagerVault.matches(entry.sites, host: host) ? entry.sites : [host] + entry.sites
+        return ManagerVault.tidy(found.compactMap { entry in
+            guard ManagerVault.matches(entry.sites, origin: origin) else { return nil }
             return ManagerVault.Login(provider: provider, item: host + "\u{1}" + entry.user, title: entry.title ?? entry.user,
-                                      user: entry.user, urls: urls)
+                                      user: entry.user, urls: [origin])
         })
     }
 
@@ -839,7 +843,8 @@ struct AppleVault: ManagerAdapter {
         return ManagerVault.Secret(user: login.user, password: password, proven: await passwords.asksBeforeFilling(host))
     }
 
-    func save(host: String, user: String, password: String) async throws {
+    func save(origin: String, user: String, password: String) async throws {
+        let host = helperAddress(origin)
         // Connected lasts across launches, a pairing only as long as its
         // helper: a sign-in is offered either way, and its Save pairs first.
         if !(await passwords.isPaired), !(await connect()) { throw ApplePasswords.Failure.notPaired }

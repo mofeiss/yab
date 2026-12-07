@@ -869,9 +869,9 @@ struct PlacePreview: View {
             let shown = query.revealed?.id == "login." + entry.id ? query.revealed?.text : nil
             var out = [
                 Fact("User name", entry.user, copy: .text(entry.user, passing: true)),
-                Fact("Password", shown ?? "••••••••••••", copy: .password(entry.host, entry.user), style: shown == nil ? .dots : .mono),
+                Fact("Password", shown ?? "••••••••••••", copy: .password(entry), style: shown == nil ? .dots : .mono),
             ]
-            if case .code(let host, let user)? = query.edit?.kind, host == entry.host, user == entry.user {
+            if !entry.clear, case .code(let host, let user)? = query.edit?.kind, host == entry.host, user == entry.user {
                 // Being added: the field stands where its line will be.
                 var fact = Fact("One-time code", "")
                 fact.editing = true
@@ -880,7 +880,7 @@ struct PlacePreview: View {
                 // Shown as it is while Touch ID holds, turning over by itself.
                 let proven = query.shown["code." + entry.id] != nil || Browser.placeProven.map { Date().timeIntervalSince($0) < Vault.grace } ?? false
                 out.append(Fact("One-time code", "••• •••", copy: .code(entry.host, entry.user), style: proven ? .live(entry.host, entry.user) : .dots))
-            } else {
+            } else if !entry.clear {
                 out.append(Fact("One-time code", "Add a Code…", copy: .run("addcode"), link: true))
             }
             if let used = entry.used { out.append(Fact("Last used", PlacePreview.when(used))) }
@@ -1065,7 +1065,7 @@ struct Fact {
         /// Words; `passing` ones are marked so the clipboard's history
         /// doesn't keep them.
         case text(String, passing: Bool = false)
-        case password(String, String)
+        case password(Vault.Entry)
         case code(String, String)
         case card(String, String)
         /// A card's security code: its id and its name.
@@ -1108,7 +1108,7 @@ struct Fact {
     /// (Query.shown); nil for what isn't one.
     var shownKey: String? {
         switch copy {
-        case .password(let host, let user): return "password." + host + "\u{1}" + user
+        case .password(let entry): return "password." + entry.id
         case .code(let host, let user): return "code." + host + "\u{1}" + user
         case .card(let id, _): return "number." + id
         case .cardCode(let id, _): return "csc." + id
@@ -1230,8 +1230,8 @@ struct CopyValue: View {
         case .text(let text, let passing):
             browser.put(text, passing: passing)
             done()
-        case .password(let host, let user):
-            secret("copy the password for \(host)", read: { Vault.password(host: host, user: user) }) { $0 }
+        case .password(let entry):
+            secret("copy the password for \(entry.host)", read: { Vault.password(entry) }) { $0 }
         case .code(let host, let user):
             secret("copy the code for \(host)", read: { OneTime.setup(host: host, user: user).map { OneTime.code($0).code } }) { $0 }
         case .run(let id):

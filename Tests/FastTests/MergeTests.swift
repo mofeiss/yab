@@ -140,16 +140,17 @@ struct MergeTests {
 
     @Test func ofTwoRowsForOneLoginTheLastUsedIsKept() {
         let old = Date(timeIntervalSince1970: 1_000), new = Date(timeIntervalSince1970: 2_000)
-        // www.example.com and example.com are one host by the time they get here.
         let rows = [
             Login(host: "example.com", user: "ann", password: "old", used: old),
             Login(host: "other.example", user: "bob", password: "x", used: nil),
             Login(host: "example.com", user: "ann", password: "new", used: new),
             Login(host: "example.com", user: "ann", password: "never", used: nil),
             Login(host: "other.example", user: "bob", password: "y", used: old),
+            Login(host: "www.example.com", user: "ann", password: "www", used: nil),
+            Login(host: "example.com", user: "ann", password: "http", used: nil, clear: true),
         ]
         let kept = Chromium.newest(rows)
-        #expect(kept.map(\.password) == ["new", "y"])
+        #expect(kept.map(\.password) == ["new", "y", "www", "http"])
     }
 
     // MARK: history

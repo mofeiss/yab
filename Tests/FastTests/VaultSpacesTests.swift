@@ -23,20 +23,21 @@ struct VaultSpacesTests {
     }
 
     @Test func manualFillRequestsOnlyTheSelectedItemOnce() throws {
+        let reference = Data([2])
+        let entry = Vault.Entry(host: "www.example.invalid", user: "fixture", clear: true, reference: reference)
         for status in [errSecSuccess, errSecInteractionNotAllowed, errSecItemNotFound, errSecAuthFailed, errSecUserCanceled] {
             var asks = 0
             let secret = Data("fixture".utf8) as CFData
             let read: Vault.SecretRead = { query, result in
                 asks += 1
                 let attributes = query as NSDictionary
-                #expect(attributes[kSecAttrServer] as? String == "example.invalid")
-                #expect(attributes[kSecAttrAccount] as? String == "fixture")
+                #expect(attributes[kSecValuePersistentRef] as? Data == reference)
                 #expect(attributes[kSecMatchLimit] as? String == kSecMatchLimitOne as String)
                 if status == errSecSuccess { result?.pointee = secret }
                 return status
             }
             do {
-                let value = try Vault.passwordForFill(host: "example.invalid", user: "fixture", read: read)
+                let value = try Vault.passwordForFill(entry, read: read)
                 #expect(status == errSecSuccess)
                 #expect(value == "fixture")
             } catch {
@@ -44,6 +45,32 @@ struct VaultSpacesTests {
                 #expect((error as NSError).code == Int(status))
             }
             #expect(asks == 1)
+        }
+    }
+
+    @Test func sameNameAtDifferentWebOriginsKeepsItsOwnRecord() throws {
+        let host = "www.example.invalid"
+        let rows: [[String: Any]] = [kSecAttrProtocolHTTPS, kSecAttrProtocolHTTP].enumerated().map { index, proto in
+            [kSecAttrServer as String: host, kSecAttrAccount as String: "same",
+             kSecAttrProtocol as String: proto, kSecValuePersistentRef as String: Data([UInt8(index)])]
+        }
+        let entries = Vault.entries(from: rows)
+        #expect(Set(entries.map(\.id)).count == 2)
+        for entry in entries {
+            for scheme in ["http", "https"] {
+                for name in [host, "example.invalid", "accounts.example.invalid", "example.invalid.evil.test"] {
+                    let matches = name == host && (scheme == "http") == entry.clear
+                    #expect(entry.matches(host: name.uppercased(), clear: scheme == "http") == matches)
+                    #expect(Vault.matches(URL(string: scheme + "://" + name + "/path"), host: entry.host, clear: entry.clear) == matches)
+                }
+            }
+            #expect(!Vault.matches(URL(string: "ftp://" + host), host: entry.host, clear: entry.clear))
+            let secret = try Vault.passwordForFill(entry) { query, result in
+                let ref = (query as NSDictionary)[kSecValuePersistentRef] as? Data
+                result?.pointee = Data((ref == Data([0]) ? "secure" : "clear").utf8) as CFData
+                return errSecSuccess
+            }
+            #expect(secret == (entry.clear ? "clear" : "secure"))
         }
     }
 

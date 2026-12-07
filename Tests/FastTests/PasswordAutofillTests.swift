@@ -166,13 +166,53 @@ extension PasswordAutofillTests {
         #expect(try await web.evaluateJavaScript("window.sent") as? Int == 0)
     }
 
+    @Test @MainActor func manualPickerGroupsAndFillsOnlyTheTargetHostAndScheme() throws {
+        let window = UUID(), browser = Browser(windowID: window)
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        let tab = Tab(bench: true, configuration: config, factory: .webKitOnly)
+        browser.outside.append(tab)
+        defer {
+            browser.letGo(outside: tab)
+            try? FileManager.default.removeItem(at: Store.file("session-window-\(window.uuidString).json"))
+        }
+        browser.query.place = .passwords
+        let hosts = ["example.test", "www.example.test", "accounts.example.test"]
+        browser.query.stock.logins = hosts.flatMap { host in
+            [false, true].map { Vault.Entry(host: host, user: "same", used: nil, saved: nil, clear: $0) }
+        }
+        for clear in [false, true] {
+            let host = "www.example.test", scheme = clear ? "http" : "https"
+            let url = try #require(URL(string: "\(scheme)://\(host)/login"))
+            tab.setAddressOptimistically(url)
+            for password in [false, true] {
+                let box = Tab.CaretBox(password: password, lines: false, label: "", signIn: true)
+                browser.query.form = PageForm(tab: tab.id, box: box, host: host, origin: Tab.originOf(url))
+                let rows = browser.placeItems
+                #expect(rows.count == 6)
+                for row in rows {
+                    guard case .login(let entry) = row.what else { Issue.record("Expected a login"); continue }
+                    let matches = entry.host == host && entry.clear == clear
+                    #expect(row.section == (matches ? "This Site" : "All Accounts"))
+                    let action = browser.placeActions(row).first?.title
+                    #expect(action == (matches ? (password ? "Paste Password" : "Fill Name and Password") : "Copy Password"))
+                }
+            }
+        }
+    }
+
     @Test @MainActor func manualPasteWritesOnlyIntoTheFocusedPasswordBox() async throws {
         let (web, messages) = try await Self.page(Self.signIn)
         for field in ["name", "pass"] {
             _ = try await Self.focus(field, in: web, messages: messages)
             let result = try await web.callAsyncJavaScript(Browser.pasteIntoPassword,
-                arguments: ["text": "fixture"], in: nil, contentWorld: .page)
+                arguments: ["text": "fixture", "page": "https://example.test/login"], in: nil, contentWorld: .page)
             #expect(result as? Bool == (field == "pass"))
+        }
+        for page in ["http://example.test", "https://www.example.test", "https://example.test:8443"] {
+            let result = try await web.callAsyncJavaScript(Browser.pasteIntoPassword,
+                arguments: ["text": "other", "page": page], in: nil, contentWorld: .page)
+            #expect(result as? Bool == false)
         }
         #expect(try await web.evaluateJavaScript("document.getElementById('name').value === '' && document.getElementById('pass').value === 'fixture' && window.sent === 0") as? Bool == true)
     }

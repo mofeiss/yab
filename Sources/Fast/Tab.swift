@@ -2806,9 +2806,12 @@ final class Tab: ObservableObject, Identifiable, Relaying {
     @ObservationIgnored private(set) var named: (site: String, user: String, at: Date)?
 
     /// `host`: the frame's, for a sign-in in another site's frame.
-    func namedAccount(_ user: String, on host: String? = nil) {
-        guard !user.isEmpty, let host = host ?? address?.host()?.lowercased() else { return }
-        named = (Vault.registrable(host), user, Date())
+    func namedAccount(_ user: String, on host: String? = nil, scheme: String? = nil) {
+        let source = host == nil ? address : fieldAddress
+        guard !user.isEmpty, let host = host ?? Vault.webHost(source),
+              let scheme = (scheme ?? source?.scheme)?.lowercased(),
+              ["http", "https"].contains(scheme) else { return }
+        named = (scheme + "://" + host.lowercased(), user, Date())
     }
 
     /// The same, but once: the password step fills itself for the account
@@ -2822,9 +2825,10 @@ final class Tab: ObservableObject, Identifiable, Relaying {
     @ObservationIgnored private var filledFor: Date?
 
     /// Who the password step on this page is for, if the name step said.
-    func account(on host: String) -> String? {
+    func account(on host: String, scheme: String? = nil) -> String? {
         guard let named, Date().timeIntervalSince(named.at) < 300,
-              named.site == Vault.registrable(host)
+              let scheme = (scheme ?? fieldAddress?.scheme)?.lowercased(),
+              named.site == scheme + "://" + host.lowercased()
         else { return nil }
         return named.user
     }
@@ -2866,15 +2870,15 @@ final class Tab: ObservableObject, Identifiable, Relaying {
         // The host now, while the page is still the sign-in page: a moment
         // later it may be somewhere else entirely, and that is not where
         // the password belongs.
-        guard let host = frame?.origin.host.lowercased() ?? address?.host()?.lowercased() else { return }
-        let bare = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        let source = frame == nil ? address : frame.flatMap { Tab.url(of: $0.origin) }
+        guard let host = Vault.webHost(source) else { return }
         // The password step of a two-step sign-in has no name box left; the
         // name is the one the step before was given.
-        let user = user.isEmpty ? account(on: host) ?? "" : user
-        if !user.isEmpty { namedAccount(user, on: host) }
+        let user = user.isEmpty ? account(on: host, scheme: source?.scheme) ?? "" : user
+        if !user.isEmpty { namedAccount(user, on: host, scheme: source?.scheme) }
         let back = Set([address?.path, action.isEmpty ? nil : URL(string: action, relativeTo: address)?.path].compactMap { $0 })
         passwordOfferCheck = UUID()
-        sent = (bare, user, password, (frame?.origin.scheme ?? address?.scheme)?.lowercased() == "http", Date(), back, frame, address)
+        sent = (host, user, password, source?.scheme?.lowercased() == "http", Date(), back, frame, address)
     }
 
     /// The page has moved on, a new document has loaded, or the sign-in
@@ -2964,7 +2968,8 @@ final class Tab: ObservableObject, Identifiable, Relaying {
         let document = automatic ? fieldDocument : nil
         let identity = automatic ? fieldIdentity : nil
         if automatic, document == nil || identity == nil { done?(.gone); return }
-        Vault.proveToFill(on: target?.host()?.lowercased() ?? "", agent: agent, already: proven) { [weak self] proven in
+        guard let host = Vault.webHost(target), let scheme = target?.scheme?.lowercased() else { done?(.gone); return }
+        Vault.proveToFill(on: scheme + "://" + host, agent: agent, already: proven) { [weak self] proven in
             // Closed or put to sleep while it was asked: nothing to fill,
             // and whoever waits (an agent's sign-in) hears so. An agent's
             // sign-in holds the tab while it waits, so `self` being there

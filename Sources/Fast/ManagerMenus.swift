@@ -280,13 +280,14 @@ extension Bench {
                            otherwise: @escaping @MainActor () -> Void) {
         let connections = PasswordManagers.Connections.shared
         let order = PasswordManagers.agentOrder(connections.list, on: PasswordManagers.extensionsOn)
-        guard !order.isEmpty else { otherwise(); return }
+        guard !order.isEmpty, let origin = ManagerVault.origin(tab.address) else { otherwise(); return }
         Task { @MainActor in
             for id in order {
                 guard let base = ManagerMenus.origin(id), let url = URL(string: base) else { continue }
                 // The field clicked as a person's click, the menu given a moment.
                 _ = await Bench.menu(in: tab, origin: url, manager: id)
                 guard case .entries(let entries) = await ManagerMenus.read(tab, id) else { continue }
+                guard ManagerVault.origin(tab.address) == origin else { c.answer(["error": "the sign-in page changed"]); return }
                 let name = PasswordManagers.name(id)
                 let names = entries.map { $0.detail.isEmpty ? $0.title : "\($0.title) (\($0.detail))" }
                 let wanted = (c.request["user"] as? String)?.trimmingCharacters(in: .whitespaces).lowercased() ?? ""
@@ -298,12 +299,12 @@ extension Bench {
                     }
                     entry = match
                 } else if entries.count > 1 {
-                    c.answer(["error": "\(name) lists \(entries.count) logins for \(Vault.registrable(host)): \(names.joined(separator: ", ")). Call sign_in again with user set to the one this task is for; if the task doesn't say, ask the user"])
+                    c.answer(["error": "\(name) lists \(entries.count) logins for \(origin): \(names.joined(separator: ", ")). Call sign_in again with user set to the one this task is for; if the task doesn't say, ask the user"])
                     return
                 } else {
                     entry = entries[0]
                 }
-                let permit = AgentPermit(kind: .signIn(host: Vault.registrable(host), users: [entry.title]), session: session,
+                let permit = AgentPermit(kind: .signIn(host: origin, users: [entry.title]), session: session,
                                          detail: "as \(entry.title), from \(name)")
                 if c.browser.prefs.asking(session) == .ask {
                     if let yes = tab.approved, yes.session == session, yes.ref == permit.key, Date().timeIntervalSince(yes.at) < 120 {

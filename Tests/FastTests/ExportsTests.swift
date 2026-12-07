@@ -12,7 +12,7 @@ struct ExportsTests {
         let found = Vault.logins(csv: text)
         #expect(found.skipped == 0)
         #expect(found.logins.count == 1)
-        #expect(found.logins.first?.host == "example.com")
+        #expect(found.logins.first?.host == "www.example.com")
         #expect(found.logins.first?.user == "ann")
     }
 
@@ -45,7 +45,7 @@ struct ExportsTests {
         "https://empty.example","bob","",,"https://empty.example","{0b1c2d3e-0000-4000-8000-000000000004}","1700000000000","1700000000000","1700000000000"
         """#
         let found = Vault.logins(csv: text)
-        #expect(found.logins.map(\.host) == ["example.com", "192.168.1.1"])
+        #expect(found.logins.map(\.host) == ["www.example.com", "192.168.1.1"])
         #expect(found.logins.map(\.user) == ["ann@example.com", "admin"])
         #expect(found.logins.map(\.password) == ["p1", "p, with \"quotes\""])
         #expect(found.logins.map(\.clear) == [false, true])

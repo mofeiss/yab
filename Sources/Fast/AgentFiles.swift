@@ -306,11 +306,9 @@ final class AgentFiles {
     """
 
     /// The saved names for a site, no secrets read.
-    static func users(for host: String) -> [Vault.Entry] {
-        let domain = Vault.registrable(host)
-        return Vault.entries()
-            .filter { $0.host == host || Vault.registrable($0.host) == domain }
-            .sorted { ($0.host == host ? 0 : 1, -($0.used?.timeIntervalSince1970 ?? 0)) < ($1.host == host ? 0 : 1, -($1.used?.timeIntervalSince1970 ?? 0)) }
+    static func users(for url: URL) -> [Vault.Entry] {
+        Vault.entries().filter { Vault.matches(url, host: $0.host, clear: $0.clear) }
+            .sorted { ($0.used ?? .distantPast) > ($1.used ?? .distantPast) }
     }
 
     // MARK: - a code from Messages

@@ -1573,7 +1573,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
     @ObservationIgnored private var savedLoginsRevision = 0
     var loginLookupPending: Bool { loginLookup != nil }
 
-    private func lookUpLogins(_ host: String) {
+    private func lookUpLogins(_ host: String, clear: Bool) {
         guard loginLookup == nil else { return }
         loginLookup = host
         let revision = savedLoginsRevision
@@ -1583,15 +1583,15 @@ final class Browser: NSObject, ObservableObject, Relaying {
         let delay = asked.map { $0.isFinite ? min(5, max(0, $0)) : 0 } ?? 0
         loginQueue.async { [weak self] in
             if delay > 0 { Thread.sleep(forTimeInterval: delay) }
-            let logins = Vault.logins(matching: host)
+            let logins = Vault.logins(matching: host, clear: clear)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 loginLookup = nil
                 if revision != savedLoginsRevision {
                     if let wanted = loginWaiting, let tab = autofillTab(wanted.tab),
                        tab.fieldAddress == wanted.address, tab.fieldSpot != nil,
-                       let currentHost = curtain.host(of: tab.fieldAddress) {
-                        lookUpLogins(currentHost)
+                       let currentHost = Vault.webHost(tab.fieldAddress) {
+                        lookUpLogins(currentHost, clear: tab.fieldAddress?.scheme?.lowercased() == "http")
                     }
                     return
                 }
@@ -1599,19 +1599,19 @@ final class Browser: NSObject, ObservableObject, Relaying {
                       offersAutofill(tab), tab.fieldAddress == wanted.address,
                       !tab.gone, !tab.asleep, tab.builtPage != nil,
                       prefs.fillsPasswords, prefs.usesYabPasswords, !tab.fieldCode, let spot = tab.fieldSpot,
-                      pickedInto != tab.id, let currentHost = curtain.host(of: tab.fieldAddress)
+                      pickedInto != tab.id, let currentHost = Vault.webHost(tab.fieldAddress)
                 else { return }
-                let clear = tab.fieldAddress?.scheme?.lowercased() == "http"
-                let site = (clear ? "http://" : "") + currentHost
+                let currentClear = tab.fieldAddress?.scheme?.lowercased() == "http"
+                let site = (currentClear ? "http://" : "") + currentHost
                 guard site == wanted.site else { return }
                 // One read at a time, with only the newest field waiting.
                 // Visiting other hosts cannot leave a backlog of reads.
-                guard currentHost == host else {
-                    lookUpLogins(currentHost)
+                guard currentHost == host, currentClear == clear else {
+                    lookUpLogins(currentHost, clear: currentClear)
                     return
                 }
                 loginWaiting = nil
-                kept = (tab.id, site, logins.filter { !clear || $0.clear })
+                kept = (tab.id, site, logins)
                 // Read the current field and typed text again. An old focus
                 // event cannot fill a field that has since gone or moved.
                 tab.onField?(tab, spot)
@@ -1632,7 +1632,8 @@ final class Browser: NSObject, ObservableObject, Relaying {
         // redirect, a script: what was offered for one site is never put
         // into another's page.
         let clear = tab.fieldAddress?.scheme?.lowercased() == "http"
-        guard let host = curtain.host(of: tab.fieldAddress), (clear ? "http://" : "") + host == list.site else { return }
+        guard let host = Vault.webHost(tab.fieldAddress), (clear ? "http://" : "") + host == list.site,
+              Vault.matches(tab.fieldAddress, host: login.host, clear: login.clear) else { return }
         pickedInto = tab.id
         fieldPlate = nil
         tab.namedAccount(login.user, on: host)
@@ -6991,8 +6992,8 @@ final class Browser: NSObject, ObservableObject, Relaying {
             // that frame's site (fieldAddress), as a Chromium browser and the iCloud
             // Passwords extension ask for the frame's own origin.
             if prefs.fillsPasswords, !ManagerVaults.readable.isEmpty,
-               let host = curtain.host(of: tab.fieldAddress) {
-                ManagerLists.shared.look(host) { [weak self, id = tab.id] in self?.refreshField(id) }
+               let host = Vault.webHost(tab.fieldAddress) {
+                ManagerLists.shared.look(tab.fieldAddress) { [weak self, id = tab.id] in self?.refreshField(id) }
                 // Apple Passwords connected, its helper not paired yet (each
                 // helper pairs once, ApplePasswords.swift): the code asked
                 // for here, at the box the person is at, never for a page
@@ -7011,7 +7012,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
             let passkeys = ChromiumWebAuthn.offer(for: tab) != nil
             let passwords = prefs.fillsPasswords && (prefs.usesYabPasswords || managing)
             guard passwords || passkeys, offersAutofill(tab), pickedInto != tab.id,
-                  let host = curtain.host(of: tab.fieldAddress)
+                  let host = Vault.webHost(tab.fieldAddress)
             else {
                 // Nothing of Yab's for this box (its passwords off, no
                 // manager it reads): no list or plate of Yab's left up from
@@ -7041,11 +7042,10 @@ final class Browser: NSObject, ObservableObject, Relaying {
             if kept?.tab != tab.id || kept?.host != site {
                 suggesting = nil
                 loginWaiting = (tab.id, tab.fieldAddress, site)
-                lookUpLogins(host)
+                lookUpLogins(host, clear: inTheClear)
                 return
             }
-            // One line an account: the same name and password kept under
-            // google.com and accounts.google.com is one choice, not two.
+            // One line per account on this site.
             // This Space's logins first (SuggestRows.away), so the one kept
             // twice is this Space's.
             let here = loginSpace(tab), names = loginSpaceNames
@@ -7168,7 +7168,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
                 guard let self, let tab, self.tab(id: tab.id) === tab,
                       tab.passwordOfferCheck == check, tab.address == address, !tab.shy,
                       !Vault.isNever(host),
-                      frame != nil || (tab.address?.host()).map({ Vault.registrable($0) == Vault.registrable(host) }) == true,
+                      frame != nil || Vault.matches(tab.address, host: host, clear: clear),
                       self.prefs.passwordSource.saver == (apple ? PasswordManagers.apple : nil), self.prefs.savesPasswords,
                       apple || (self.prefs.passwordSource.yabSaves && PasswordManagers.fieldOwner == nil)
                 else { return false }
@@ -7177,7 +7177,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
             Task { @MainActor [weak self, weak tab] in
                 await PasswordSaveDecision.waitForSave(login)
                 guard current() else { return }
-                let known = await Task.detached { Vault.logins(matching: host) }.value
+                let known = await Task.detached { Vault.logins(matching: host, clear: clear) }.value
                 guard current() else { return }
                 var appleVault = AppleVault()
                 appleVault.mayReadSecret = { await current() }
@@ -7189,14 +7189,13 @@ final class Browser: NSObject, ObservableObject, Relaying {
                       // FormRelay derived host from the submitting document's
                       // engine origin. An embedded sign-in owns its password;
                       // its parent page may belong to a different site.
-                      frame != nil || (tab.address?.host()).map({ Vault.registrable($0) == Vault.registrable(host) }) == true,
+                      frame != nil || Vault.matches(tab.address, host: host, clear: clear),
                       self.prefs.passwordSource.saver == (apple ? PasswordManagers.apple : nil),
                       self.prefs.savesPasswords,
                       apple || (self.prefs.passwordSource.yabSaves && PasswordManagers.fieldOwner == nil)
                 else { return }
                 if decision == .none {
-                    if var same = known.first(where: { $0.user == user && $0.password == password }) {
-                        same.clear = clear
+                    if let same = known.first(where: { $0.user == user && $0.password == password }) {
                         Vault.touch(same)
                     }
                     return

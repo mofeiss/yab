@@ -27,7 +27,7 @@ enum Leaks {
             // Prefix → suffix → the logins with that password.
             var wanted: [String: [String: [String]]] = [:]
             for entry in Vault.entries() {
-                guard let secret = Vault.password(host: entry.host, user: entry.user), !secret.isEmpty else { continue }
+                guard let secret = Vault.password(entry), !secret.isEmpty else { continue }
                 let hash = Insecure.SHA1.hash(data: Data(secret.utf8)).map { String(format: "%02X", $0) }.joined()
                 let prefix = String(hash.prefix(5)), suffix = String(hash.dropFirst(5))
                 wanted[prefix, default: [:]][suffix, default: []].append(entry.id)

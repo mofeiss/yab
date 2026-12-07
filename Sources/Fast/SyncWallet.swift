@@ -103,7 +103,7 @@ enum SyncWallet {
 
         for login in logins {
             settle(Self.login, login.id, modified: login.modified, stamp: "\(login.modified?.timeIntervalSince1970 ?? 0)") {
-                Vault.password(host: login.host, user: login.user).map { fields(login, password: $0) }
+                Vault.password(host: login.host, user: login.user, clear: login.clear).map { fields(login, password: $0) }
             }
         }
         // A two-factor key is a record of its own, beside its login's: a
@@ -212,8 +212,7 @@ enum SyncWallet {
                 let listed = logins[record.id]
                 if newerHere(listed?.modified) { continue }
                 guard record.alive() else {
-                    let names = record.id.components(separatedBy: "\u{1}")
-                    if names.count == 2, listed != nil { Vault.forget(host: names[0], user: names[1], from: record.latest?.wall); again = true }
+                    if let listed { Vault.forget(host: listed.host, user: listed.user, clear: listed.clear, from: record.latest?.wall); again = true }
                     continue
                 }
                 guard let host = record["host"]?.string, let user = record["user"]?.string,
@@ -227,7 +226,7 @@ enum SyncWallet {
                 if listed == nil || listed?.clear != clear
                     || listed?.used.map({ $0.timeIntervalSince1970.rounded(.down) }) != used?.timeIntervalSince1970
                     || (tagged != nil && listed?.space != tagged)
-                    || Vault.password(host: host, user: user) != password {
+                    || Vault.password(host: host, user: user, clear: clear) != password {
                     if Vault.save(host: host, user: user, password: password, used: used, clear: clear, space: tagged, from: record.latest?.wall) { again = true }
                 }
             case code:

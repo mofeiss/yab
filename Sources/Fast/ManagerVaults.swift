@@ -47,11 +47,10 @@ enum ManagerVaults {
         recent = [:]
     }
 
-    /// Each readable manager's logins for `host`. A locked one Yab unlocks
+    /// Each readable manager's logins for this origin. A locked one Yab unlocks
     /// with its saved password, once; one the person unlocks is answered
     /// as it is, for the list to say so.
-    static func look(_ host: String, fresh: Bool = false) async -> [Found] {
-        let key = Vault.registrable(host)
+    static func look(_ key: String, fresh: Bool = false) async -> [Found] {
         let managers = readable
         if !fresh, let kept = recent[key],
            stillTrue(true, at: kept.at, states: Dictionary(kept.found.map { ($0.provider, $0.state) }, uniquingKeysWith: { a, _ in a }),
@@ -66,8 +65,8 @@ enum ManagerVaults {
             if state == .locked, let opened = await unlock(id, adapter) { state = opened }
             var logins: [ManagerVault.Login] = []
             if state == .open {
-                if let read = try? await adapter.logins(for: host) { logins = read } else { complete = false }
-            } else if state == .needsApproval, fresh, let read = try? await adapter.logins(for: host) {
+                if let read = try? await adapter.logins(for: key) { logins = read } else { complete = false }
+            } else if state == .needsApproval, fresh, let read = try? await adapter.logins(for: key) {
                 // 1Password's app asks the person on the first read: only
                 // when they asked for the list (`fresh`), never on focus.
                 logins = read
@@ -75,7 +74,9 @@ enum ManagerVaults {
             }
             // An agent's sign-in with Apple Passwords not paired yet: the
             // code asked for, as the person's own box does (Browser.onField).
-            if id == PasswordManagers.apple, state == .needsApproval { ApplePasswordsPairing.offer(on: host) }
+            if id == PasswordManagers.apple, state == .needsApproval, let host = URL(string: key)?.host() {
+                ApplePasswordsPairing.offer(on: host)
+            }
             if !answered(state) { complete = false }
             lastState[id] = state
             out.append(Found(provider: id, state: state, logins: logins))
@@ -128,11 +129,6 @@ enum ManagerVaults {
         recent = [:]
     }
 
-    private static func sameOrigin(_ a: URL?, _ b: URL?) -> Bool {
-        guard let a, let b else { return false }
-        return a.scheme?.lowercased() == b.scheme?.lowercased() && a.host()?.lowercased() == b.host()?.lowercased() && a.port == b.port
-    }
-
     private static var fillIntents: [Tab.ID: UUID] = [:]
 
     /// One login read from its manager and put into the page: Touch ID
@@ -149,7 +145,7 @@ enum ManagerVaults {
         let frame = caret ? tab.fieldFrame : nil
         guard let adapter = ManagerVault.adapter(login.provider),
               let host = target?.host()?.lowercased(),
-              ManagerVault.matches(login.urls, host: host) || login.urls.isEmpty
+              let origin = ManagerVault.origin(target), ManagerVault.matches(login.urls, origin: origin)
         else { done(.gone); return }
         let intent = UUID(), page = tab.builtPage, revision = tab.engineNavigationRevision
         let profile = tab.chromiumProfile, document = tab.fieldDocument, field = tab.fieldIdentity
@@ -186,10 +182,11 @@ enum ManagerVaults {
             // same frame, or the page at the same origin, never wherever
             // it has gone since.
             let now = caret ? tab.fieldAddress : tab.address
-            guard current(), sameOrigin(now, target), !caret || tab.fieldFrame?.token === frame?.token
+            guard current(), ManagerVault.origin(now) == origin, !caret || tab.fieldFrame?.token === frame?.token
             else { done(.gone); return }
             if login.provider == PasswordManagers.apple {
-                PasswordSaveDecision.remember(host: host, user: secret.user.isEmpty ? login.user : secret.user, password: secret.password)
+                PasswordSaveDecision.remember(host: host, user: secret.user.isEmpty ? login.user : secret.user, password: secret.password,
+                                              clear: target?.scheme?.lowercased() == "http")
             }
             tab.fill(user: secret.user.isEmpty ? login.user : secret.user, password: secret.password, agent: agent,
                      caret: caret, proven: secret.proven, pickedName: pickedName) { done($0) }
@@ -204,9 +201,10 @@ extension Bench {
     /// login here, so the menus are tried next (managerMenus).
     static func vaultSignIn(_ c: AgentCall, tab: Tab, host: String, session: String,
                             otherwise: @escaping @MainActor () -> Void) {
-        guard !ManagerVaults.readable.isEmpty else { otherwise(); return }
+        guard !ManagerVaults.readable.isEmpty, let origin = ManagerVault.origin(tab.address) else { otherwise(); return }
         Task { @MainActor in
-            let logins = await ManagerVaults.look(host).flatMap(\.logins)
+            let logins = await ManagerVaults.look(origin).flatMap(\.logins)
+            guard ManagerVault.origin(tab.address) == origin else { c.answer(["error": "the sign-in page changed"]); return }
             guard !logins.isEmpty else { otherwise(); return }
             let names = Array(Set(logins.map(\.user))).sorted()
             let wanted = (c.request["user"] as? String)?.trimmingCharacters(in: .whitespaces).lowercased() ?? ""
@@ -220,14 +218,14 @@ extension Bench {
                 }
                 login = match
             } else if names.count > 1 {
-                c.answer(["error": "The connected password managers have \(names.count) logins for \(Vault.registrable(host)): \(names.joined(separator: ", ")). Call sign_in again with user set to the one this task is for; if the task doesn't say, ask the user"])
+                c.answer(["error": "The connected password managers have \(names.count) logins for \(origin): \(names.joined(separator: ", ")). Call sign_in again with user set to the one this task is for; if the task doesn't say, ask the user"])
                 return
             } else {
                 login = logins[0]
             }
             let name = PasswordManagers.name(login.provider)
             // Ask asks first, as Yab's own logins do.
-            let permit = AgentPermit(kind: .signIn(host: Vault.registrable(host), users: [login.user]), session: session,
+            let permit = AgentPermit(kind: .signIn(host: origin, users: [login.user]), session: session,
                                      detail: "as \(login.user), from \(name)")
             if c.browser.prefs.asking(session) == .ask {
                 if let yes = tab.approved, yes.session == session, yes.ref == permit.key, Date().timeIntervalSince(yes.at) < 120 {

@@ -33,6 +33,7 @@ enum OneTimePage {
     /// The page's box for the first code: one marked for a code, or a row
     /// of one-digit boxes. `fill` false only says whether there is one.
     static let fill = """
+    if (location.origin !== new URL(page).origin) return false;
     function seen(b) {
       var r = b.getBoundingClientRect();
       return r.width > 0 && r.height > 0 && !b.disabled && !b.readOnly;
@@ -77,20 +78,20 @@ extension Browser {
     /// key, and its box for the first code looked for, so Save fills it.
     /// Another site's page is never read for this login.
     func readCodePage(host: String, user: String) {
-        guard let tab = active, let site = tab.address?.host(), Vault.registrable(site) == Vault.registrable(host) else { return }
+        guard let tab = active, let page = tab.address, Vault.matches(page, host: host, clear: false) else { return }
         let kind = PlaceEdit.Kind.code(host: host, user: user)
         if let web = tab.builtPage {
-            web.call(OneTimePage.fill, arguments: ["code": "", "fill": false], in: .client) { [weak self, weak tab] result in
-                guard let self, let tab, case .success(let found) = result, found as? Bool == true,
+            web.call(OneTimePage.fill, arguments: ["code": "", "fill": false, "page": page.absoluteString], in: .client) { [weak self, weak tab] result in
+                guard let self, let tab, tab.address == page, case .success(let found) = result, found as? Bool == true,
                       self.query.edit?.kind == kind else { return }
                 self.query.edit?.fillTab = tab.id
             }
         }
-        tab.builtPage?.snapshot(PageShot(afterUpdates: false)) { [weak self] image, _ in
+        tab.builtPage?.snapshot(PageShot(afterUpdates: false)) { [weak self, weak tab] image, _ in
             guard let image = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
-            Task { @MainActor [weak self] in
+            Task { @MainActor [weak self, weak tab] in
                 guard let link = await Task.detached(operation: { OneTimePage.link(in: image) }).value,
-                      let self, var edit = self.query.edit, edit.kind == kind,
+                      let self, tab?.address == page, var edit = self.query.edit, edit.kind == kind,
                       let index = edit.lines.firstIndex(where: { $0.key == "setup" }), edit.lines[index].value.isEmpty else { return }
                 edit.lines[index].ghost = OneTimePage.shown(link)
                 self.query.edit = edit
@@ -102,9 +103,9 @@ extension Browser {
     func fillCodePage(_ code: String, tab id: Tab.ID, host: String) {
         guard let tab = autofillTab(id), let web = tab.builtPage else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-            guard let site = tab.address?.host(), Vault.registrable(site) == Vault.registrable(host) else { return }
+            guard tab.builtPage === web, let page = tab.address, Vault.matches(page, host: host, clear: false) else { return }
             web.window?.makeFirstResponder(web)
-            web.call(OneTimePage.fill, arguments: ["code": code, "fill": true], in: .client) { _ in }
+            web.call(OneTimePage.fill, arguments: ["code": code, "fill": true, "page": page.absoluteString], in: .client) { _ in }
         }
     }
 }

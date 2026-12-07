@@ -146,9 +146,9 @@ struct ApprovalChoiceTests {
         let was = Store.settings.object(forKey: Vault.proveKey)
         defer { Store.settings.set(was, forKey: Vault.proveKey); Vault.provenElsewhere = nil }
         Store.settings.set(true, forKey: Vault.proveKey)
-        Vault.provenElsewhere = (Vault.registrable("www.example.com"), Date())
+        Vault.provenElsewhere = ("https://www.example.com", Date())
         var got: Vault.Proven?
-        Vault.proveToFill(on: "login.example.com", agent: true) { got = $0 }
+        Vault.proveToFill(on: "https://www.example.com", agent: true) { got = $0 }
         #expect(got == .yes)
         #expect(Vault.provenElsewhere == nil)
     }

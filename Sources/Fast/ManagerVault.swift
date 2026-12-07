@@ -46,6 +46,7 @@ enum ManagerVault {
         let item: String
         let title: String
         let user: String
+        /// Origins where this listed row may be filled.
         let urls: [String]
         var id: String { provider + "/" + item }
     }
@@ -79,9 +80,9 @@ protocol ManagerAdapter: Sendable {
     /// Unlocks with the password Yab keeps for it (ManagerUnlock); false
     /// when it didn't take. Managers whose app asks the person ignore it.
     func unlock(_ password: String) async -> Bool
-    func logins(for host: String) async throws -> [ManagerVault.Login]
+    func logins(for origin: String) async throws -> [ManagerVault.Login]
     func secret(_ login: ManagerVault.Login) async throws -> ManagerVault.Secret
-    func save(host: String, user: String, password: String) async throws
+    func save(origin: String, user: String, password: String) async throws
     /// Forgets whatever unlocked state Yab holds (a session key).
     func lock() async
 }
@@ -89,7 +90,7 @@ protocol ManagerAdapter: Sendable {
 extension ManagerAdapter {
     var saves: Bool { false }
     func unlock(_ password: String) async -> Bool { false }
-    func save(host: String, user: String, password: String) async throws { throw ManagerVault.Failure.unsupported }
+    func save(origin: String, user: String, password: String) async throws { throw ManagerVault.Failure.unsupported }
     func lock() async {}
 }
 
@@ -124,17 +125,21 @@ extension ManagerVault {
         adapters[PasswordManagers.canonical(provider)]
     }
 
-    /// Whether a login's addresses are for this host: the same registrable
-    /// domain, as the managers' own default ("base domain") match does.
-    static func matches(_ urls: [String], host: String) -> Bool {
-        let site = Vault.registrable(host.lowercased())
-        guard !site.isEmpty else { return false }
-        return urls.contains { text in
-            let trimmed = text.trimmingCharacters(in: .whitespaces)
-            let url = URL(string: trimmed.contains("://") ? trimmed : "https://" + trimmed)
-            guard let other = url?.host()?.lowercased(), !other.isEmpty else { return false }
-            return Vault.registrable(other) == site
-        }
+    static func origin(_ url: URL?) -> String? {
+        guard let url, let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme),
+              let host = url.host()?.lowercased(), !host.isEmpty else { return nil }
+        let port = url.port.flatMap { $0 == (scheme == "https" ? 443 : 80) ? nil : ":" + String($0) } ?? ""
+        return scheme + "://" + host + port
+    }
+
+    /// Managers can store a bare hostname. Offer it only on HTTPS.
+    static func matches(_ urls: [String], origin: String) -> Bool {
+        urls.contains { storedOrigin($0) == origin }
+    }
+
+    static func storedOrigin(_ text: String) -> String? {
+        let address = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return origin(URL(string: address.contains("://") ? address : "https://" + address))
     }
 
     /// The same login once, its user first by title.
@@ -151,7 +156,7 @@ struct ExtensionOnlyVault: ManagerAdapter {
     let provider: String
     let depth: ManagerVault.Depth
     func state() async -> ManagerVault.State { .noTool }
-    func logins(for host: String) async throws -> [ManagerVault.Login] { throw ManagerVault.Failure.unsupported }
+    func logins(for origin: String) async throws -> [ManagerVault.Login] { throw ManagerVault.Failure.unsupported }
     func secret(_ login: ManagerVault.Login) async throws -> ManagerVault.Secret { throw ManagerVault.Failure.unsupported }
 }
 
@@ -315,26 +320,27 @@ final class BitwardenCLI: ManagerAdapter, @unchecked Sendable {
         session.withLock { $0 = nil }
     }
 
-    func logins(for host: String) async throws -> [ManagerVault.Login] {
+    func logins(for origin: String) async throws -> [ManagerVault.Login] {
         guard session.withLock({ $0 }) != nil else { throw ManagerVault.Failure.locked }
         if synced.withLock({ $0.map { Date().timeIntervalSince($0) > 600 } ?? true }) {
             _ = try? await tool.run(["sync"], env: sessionEnv, timeout: 30)
             synced.withLock { $0 = Date() }
         }
-        let out = try await tool.run(["list", "items", "--url", "https://" + host], env: sessionEnv)
+        let out = try await tool.run(["list", "items", "--url", origin], env: sessionEnv)
         guard out.ok else { throw out.err.lowercased().contains("locked") ? ManagerVault.Failure.locked : ManagerVault.Failure.unreadable }
-        return Self.logins(out.out, host: host)
+        return Self.logins(out.out, origin: origin)
     }
 
     /// Names only: the password `bw list` also gives is dropped here.
-    static func logins(_ data: Data, host: String) -> [ManagerVault.Login] {
+    static func logins(_ data: Data, origin: String) -> [ManagerVault.Login] {
         guard let items = ManagerVault.json(data) as? [[String: Any]] else { return [] }
         return ManagerVault.tidy(items.compactMap { item in
             guard item["type"] as? Int == 1, let id = item["id"] as? String,
                   let login = item["login"] as? [String: Any] else { return nil }
             let urls = (login["uris"] as? [[String: Any]] ?? []).compactMap { $0["uri"] as? String }
-            return ManagerVault.Login(provider: PasswordManagers.bitwarden, item: id, title: item["name"] as? String ?? host,
-                                      user: login["username"] as? String ?? "", urls: urls)
+            guard ManagerVault.matches(urls, origin: origin) else { return nil }
+            return ManagerVault.Login(provider: PasswordManagers.bitwarden, item: id, title: item["name"] as? String ?? origin,
+                                      user: login["username"] as? String ?? "", urls: [origin])
         })
     }
 
@@ -344,16 +350,18 @@ final class BitwardenCLI: ManagerAdapter, @unchecked Sendable {
         guard session.withLock({ $0 }) != nil else { throw ManagerVault.Failure.locked }
         let out = try await tool.run(["get", "item", login.item], env: sessionEnv)
         guard out.ok, let item = ManagerVault.json(out.out) as? [String: Any],
-              let fields = item["login"] as? [String: Any], let password = fields["password"] as? String
+              let fields = item["login"] as? [String: Any], let origin = login.urls.first,
+              ManagerVault.matches((fields["uris"] as? [[String: Any]] ?? []).compactMap { $0["uri"] as? String }, origin: origin),
+              let password = fields["password"] as? String
         else { throw ManagerVault.Failure.notFound }
         return ManagerVault.Secret(user: fields["username"] as? String ?? "", password: password)
     }
 
-    func save(host: String, user: String, password: String) async throws {
+    func save(origin: String, user: String, password: String) async throws {
         guard session.withLock({ $0 }) != nil else { throw ManagerVault.Failure.locked }
         let item: [String: Any] = [
-            "type": 1, "name": host, "notes": NSNull(), "favorite": false, "folderId": NSNull(),
-            "login": ["username": user, "password": password, "uris": [["uri": "https://" + host, "match": NSNull()]]],
+            "type": 1, "name": URL(string: origin)?.host() ?? origin, "notes": NSNull(), "favorite": false, "folderId": NSNull(),
+            "login": ["username": user, "password": password, "uris": [["uri": origin, "match": NSNull()]]],
         ]
         let data = try JSONSerialization.data(withJSONObject: item)
         // `bw create item` takes base64 of the JSON, here on stdin.
@@ -384,21 +392,21 @@ struct OnePasswordCLI: ManagerAdapter {
         return who.ok ? .open : .needsApproval
     }
 
-    func logins(for host: String) async throws -> [ManagerVault.Login] {
+    func logins(for origin: String) async throws -> [ManagerVault.Login] {
         // Asks the person in 1Password when Yab isn't allowed yet.
         let out = try await tool.run(["item", "list", "--categories", "Login", "--format", "json"], timeout: 90)
         guard out.ok else { throw ManagerVault.Failure.refused }
-        return Self.logins(out.out, host: host)
+        return Self.logins(out.out, origin: origin)
     }
 
-    static func logins(_ data: Data, host: String) -> [ManagerVault.Login] {
+    static func logins(_ data: Data, origin: String) -> [ManagerVault.Login] {
         guard let items = ManagerVault.json(data) as? [[String: Any]] else { return [] }
         return ManagerVault.tidy(items.compactMap { item in
             guard let id = item["id"] as? String else { return nil }
             let urls = (item["urls"] as? [[String: Any]] ?? []).compactMap { $0["href"] as? String }
-            guard ManagerVault.matches(urls, host: host) else { return nil }
-            return ManagerVault.Login(provider: PasswordManagers.onePassword, item: id, title: item["title"] as? String ?? host,
-                                      user: item["additional_information"] as? String ?? "", urls: urls)
+            guard ManagerVault.matches(urls, origin: origin) else { return nil }
+            return ManagerVault.Login(provider: PasswordManagers.onePassword, item: id, title: item["title"] as? String ?? origin,
+                                      user: item["additional_information"] as? String ?? "", urls: [origin])
         })
     }
 
@@ -409,13 +417,14 @@ struct OnePasswordCLI: ManagerAdapter {
     func secret(_ login: ManagerVault.Login) async throws -> ManagerVault.Secret {
         let allowed = (try? await tool.run(["whoami", "--format", "json"]))?.ok == true
         let out = try await tool.run(["item", "get", login.item, "--reveal", "--format", "json"], timeout: 90)
-        guard out.ok, var secret = Self.secret(out.out) else { throw ManagerVault.Failure.notFound }
+        guard out.ok, let origin = login.urls.first, var secret = Self.secret(out.out, origin: origin) else { throw ManagerVault.Failure.notFound }
         secret.proven = !allowed
         return secret
     }
 
-    static func secret(_ data: Data) -> ManagerVault.Secret? {
+    static func secret(_ data: Data, origin: String) -> ManagerVault.Secret? {
         guard let item = ManagerVault.json(data) as? [String: Any],
+              ManagerVault.matches((item["urls"] as? [[String: Any]] ?? []).compactMap { $0["href"] as? String }, origin: origin),
               let fields = item["fields"] as? [[String: Any]] else { return nil }
         func value(_ purpose: String, _ id: String) -> String? {
             (fields.first { $0["purpose"] as? String == purpose } ?? fields.first { $0["id"] as? String == id })?["value"] as? String
@@ -424,10 +433,10 @@ struct OnePasswordCLI: ManagerAdapter {
         return ManagerVault.Secret(user: value("USERNAME", "username") ?? "", password: password)
     }
 
-    func save(host: String, user: String, password: String) async throws {
+    func save(origin: String, user: String, password: String) async throws {
         let template: [String: Any] = [
-            "title": host, "category": "LOGIN",
-            "urls": [["href": "https://" + host, "primary": true]],
+            "title": URL(string: origin)?.host() ?? origin, "category": "LOGIN",
+            "urls": [["href": origin, "primary": true]],
             "fields": [
                 ["id": "username", "type": "STRING", "purpose": "USERNAME", "label": "username", "value": user],
                 ["id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": password],

@@ -29,7 +29,11 @@ struct Login: Identifiable, Equatable, Hashable {
     /// or saved somewhere that is no Space's: shared by every Space.
     var space: UUID? = nil
 
-    var id: String { host + "\u{1}" + user }
+    var id: String { Login.id(host: host, user: user, clear: clear) }
+
+    static func id(host: String, user: String, clear: Bool) -> String {
+        (clear ? "http://" : "") + host.lowercased() + "\u{1}" + user
+    }
 }
 
 enum Vault {
@@ -97,7 +101,7 @@ enum Vault {
                      kSecAttrSecurityDomain as String: oldDomain, kSecAttrLabel as String: oldLabel],
                     into: [kSecClass as String: kSecClassInternetPassword,
                            kSecAttrSecurityDomain as String: domain, kSecAttrLabel as String: label],
-                    keeping: [kSecAttrServer, kSecAttrAccount, kSecAttrComment, kSecAttrDescription]
+                    keeping: [kSecAttrServer, kSecAttrAccount, kSecAttrProtocol, kSecAttrComment, kSecAttrDescription]
                 ) && finished
             }
             finished = Wallet.adopt() && finished
@@ -156,29 +160,27 @@ enum Vault {
     /// saved passwords it could never read back. So: the list first, without
     /// secrets, then each secret on its own.
 
-    /// What is kept for a host, exactly. See `logins(matching:)` for the
-    /// version that also looks across a site's subdomains.
-    static func logins(for host: String) -> [Login] {
-        rows(where: [kSecAttrServer as String: host]).compactMap(login(from:))
+    static func webHost(_ url: URL?) -> String? {
+        guard let scheme = url?.scheme?.lowercased(), ["http", "https"].contains(scheme) else { return nil }
+        guard let host = url?.host()?.lowercased(), !host.isEmpty else { return nil }
+        return host
     }
 
-    /// The keychain matches a server name exactly, and a sign-in rarely lives
-    /// on the page you saved it from, accounts.example.com asks, and the
-    /// password was kept for example.com. So the site is matched as a site:
-    /// the host first, then anything sharing its registrable domain.
-    static func logins(matching host: String) -> [Login] {
-        let domain = registrable(host)
-        let exact = logins(for: host)
-        let wider = rows(where: [:])
-            .filter { ($0[kSecAttrServer as String] as? String).map { $0 != host && registrable($0) == domain } ?? false }
+    static func matches(_ url: URL?, host: String, clear: Bool) -> Bool {
+        url?.scheme?.lowercased() == (clear ? "http" : "https") && url?.host()?.lowercased() == host.lowercased()
+    }
+
+    static func logins(matching host: String, clear: Bool) -> [Login] {
+        entries(where: [kSecAttrServer as String: host.lowercased()])
+            .filter { $0.matches(host: host, clear: clear) }
             .compactMap(login(from:))
-        return (exact + wider).sorted { ($0.used ?? .distantPast) > ($1.used ?? .distantPast) }
+            .sorted { ($0.used ?? .distantPast) > ($1.used ?? .distantPast) }
     }
 
     /// Everything this app holds, for the list. Read on demand and never kept
     /// in a property.
     static func all() -> [Login] {
-        rows(where: [:]).compactMap(login(from:))
+        entries().compactMap(login(from:))
             .sorted { $0.host == $1.host ? $0.user < $1.user : $0.host < $1.host }
     }
 
@@ -191,26 +193,39 @@ enum Vault {
         var used: Date?
         var saved: Date?
         var space: UUID? = nil
-        var id: String { host + "\u{1}" + user }
+        var clear = false
+        var reference: Data? = nil
+        var id: String { Login.id(host: host, user: user, clear: clear) }
+
+        func matches(host: String, clear: Bool) -> Bool {
+            self.clear == clear && self.host.lowercased() == host.lowercased()
+        }
     }
 
     static func entries() -> [Entry] {
-        // A login saved before the protocol was recorded and again after it
-        // is two keychain items with one id (host and user): one login in
-        // the list, with what both know. Two rows of one id leave a blank
-        // slot in the passwords list, a row's height of nothing.
+        entries(where: [:])
+    }
+
+    private static func entries(where extra: [String: Any]) -> [Entry] {
+        entries(from: rows(where: extra.merging([kSecReturnPersistentRef as String: true]) { _, new in new }))
+    }
+
+    static func entries(from rows: [[String: Any]]) -> [Entry] {
         var found: [String: Entry] = [:]
         var order: [String] = []
-        for row in rows(where: [:]) {
-            guard let host = row[kSecAttrServer as String] as? String,
-                  let user = name(of: row)
-            else { continue }
+        for row in rows {
+            guard let host = row[kSecAttrServer as String] as? String, let user = name(of: row) else { continue }
             let used = (row[kSecAttrComment as String] as? String)
                 .flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
-            var entry = Entry(host: host, user: user, used: used, saved: row[kSecAttrCreationDate as String] as? Date, space: space(of: row))
+            let proto = row[kSecAttrProtocol as String] as? String
+            guard proto == nil || proto == "" || proto == kSecAttrProtocolHTTP as String || proto == kSecAttrProtocolHTTPS as String else { continue }
+            var entry = Entry(host: host, user: user, used: used, saved: row[kSecAttrCreationDate as String] as? Date,
+                              space: space(of: row), clear: proto == kSecAttrProtocolHTTP as String,
+                              reference: row[kSecValuePersistentRef as String] as? Data)
             if var first = found[entry.id] {
                 first.used = [first.used, entry.used].compactMap { $0 }.max()
                 first.saved = [first.saved, entry.saved].compactMap { $0 }.min()
+                if proto == kSecAttrProtocolHTTPS as String { first.reference = entry.reference }
                 first.space = first.space ?? entry.space
                 entry = first
             } else {
@@ -221,9 +236,9 @@ enum Vault {
         return order.compactMap { found[$0] }
     }
 
-    /// One password, by the two things that name it.
-    static func password(host: String, user: String) -> String? {
-        secret(host: host, user: user)
+    /// One password for this host, account and protocol.
+    static func password(host: String, user: String, clear: Bool = false) -> String? {
+        entry(host: host, user: user, clear: clear).flatMap(password(_:))
     }
 
     /// What can be said about each password without saying it: a token
@@ -235,7 +250,7 @@ enum Vault {
     static func analysis() -> [String: (group: String, weak: Bool)] {
         var out: [String: (group: String, weak: Bool)] = [:]
         for entry in entries() {
-            guard let secret = secret(host: entry.host, user: entry.user), !secret.isEmpty else { continue }
+            guard let secret = password(entry), !secret.isEmpty else { continue }
             var hash = SHA256()
             hash.update(data: salt)
             hash.update(data: Data(secret.utf8))
@@ -316,32 +331,24 @@ enum Vault {
         row[kSecAttrAccount as String] as? String ?? ""
     }
 
-    /// What picks out one item. A nameless one can't be asked for by an
-    /// empty account, that matches nothing, so it is found among the
-    /// site's items and named by its reference instead.
-    private static func identity(host: String, user: String) -> [String: Any] {
-        let named: [String: Any] = [kSecAttrServer as String: host, kSecAttrAccount as String: user]
-        guard user.isEmpty else { return mine.merging(named) { _, new in new } }
-        let row = rows(where: [kSecAttrServer as String: host, kSecReturnPersistentRef as String: true])
-            .first { $0[kSecAttrAccount as String] == nil }
-        guard let ref = row?[kSecValuePersistentRef as String] else { return mine.merging(named) { _, new in new } }
-        return [kSecClass as String: kSecClassInternetPassword, kSecValuePersistentRef as String: ref]
+    private static func entry(host: String, user: String, clear: Bool) -> Entry? {
+        entries(where: [kSecAttrServer as String: host]).first { $0.user == user && $0.clear == clear }
     }
 
-    private static func secretQuery(host: String, user: String) -> CFDictionary {
-        identity(host: host, user: user).merging([
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]) { _, new in new } as CFDictionary
+    private static func selected(_ entry: Entry) -> [String: Any]? {
+        guard let ref = entry.reference else { return nil }
+        return [kSecClass as String: kSecClassInternetPassword, kSecValuePersistentRef as String: ref]
     }
 
     typealias SecretRead = (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus
 
     /// Only the login explicitly chosen in the Passwords window may ask for keychain access.
-    static func passwordForFill(host: String, user: String, read: SecretRead = Keychain.copyMatchingAsking) throws -> String {
-        let query = secretQuery(host: host, user: user)
+    static func passwordForFill(_ entry: Entry, read: SecretRead = Keychain.copyMatchingAsking) throws -> String {
+        guard var query = selected(entry) else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(errSecItemNotFound)) }
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: CFTypeRef?
-        let status = read(query, &out)
+        let status = read(query as CFDictionary, &out)
         guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
         guard let data = out as? Data, let password = String(data: data, encoding: .utf8), !password.isEmpty else {
             throw NSError(domain: NSOSStatusErrorDomain, code: Int(errSecDecode))
@@ -349,27 +356,13 @@ enum Vault {
         return password
     }
 
-    private static func secret(host: String, user: String) -> String? {
-        var out: CFTypeRef?
-        let query = secretQuery(host: host, user: user)
-        let status = quietly { Keychain.copyMatching(query, &out) }
-        guard status == errSecSuccess, let data = out as? Data else {
-            if status != errSecItemNotFound, status != errSecInteractionNotAllowed { NSLog("Vault: keychain read failed (%d)", status) }
-            return nil
-        }
-        return String(data: data, encoding: .utf8)
+    static func password(_ entry: Entry) -> String? {
+        quietly { try? passwordForFill(entry, read: Keychain.copyMatching) }
     }
 
-    private static func login(from row: [String: Any]) -> Login? {
-        guard let host = row[kSecAttrServer as String] as? String,
-              let user = name(of: row),
-              let password = secret(host: host, user: user)
-        else { return nil }
-        // The keychain has no "last used" of its own; it rides in the comment.
-        let used = (row[kSecAttrComment as String] as? String)
-            .flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
-        let clear = (row[kSecAttrProtocol as String] as? String) == (kSecAttrProtocolHTTP as String)
-        return Login(host: host, user: user, password: password, used: used, clear: clear, space: space(of: row))
+    private static func login(from entry: Entry) -> Login? {
+        guard let password = password(entry) else { return nil }
+        return Login(host: entry.host, user: entry.user, password: password, used: entry.used, clear: entry.clear, space: entry.space)
     }
 
     // MARK: - writing
@@ -406,34 +399,30 @@ enum Vault {
     /// place: the same keychain item, so its protocol, Space, dates and
     /// last-used stay. `password` nil keeps the secret. A login that would
     /// land on one already kept is refused, and a missing one stays missing.
-    static func updateLogin(host: String, user: String, newHost: String, newUser: String,
-                            password: String?) -> LoginEdit {
-        guard newHost != host || newUser != user else {
-            guard let password else { return .failed }
-            return replacePassword(host: host, user: user, password: password) ? .saved : .failed
+    static func updateLogin(_ entry: Entry, newHost: String, newUser: String, password: String?) -> LoginEdit {
+        guard let item = selected(entry) else { return .failed }
+        func update(_ fields: [String: Any]) -> OSStatus {
+            quietly { Keychain.update(item as CFDictionary, fields as CFDictionary) }
         }
-        let edit = updateLogin(host: host, user: user, newHost: newHost, newUser: newUser, password: password,
-                               taken: { site, who in
-            (list(where: [kSecAttrServer as String: site]) ?? []).contains { name(of: $0) == who }
-        }, update: { fields in
-            guard let owned = list(where: [kSecAttrServer as String: host, kSecReturnPersistentRef as String: true]),
-                  let ref = replacementReference(host: host, user: user, owned: owned) else { return errSecItemNotFound }
-            let item: [String: Any] = [kSecClass as String: kSecClassInternetPassword,
-                                       kSecValuePersistentRef as String: ref]
-            return quietly { Keychain.update(item as CFDictionary, fields as CFDictionary) }
-        })
-        if edit == .saved {
-            // The two-factor key is named by the same pair; it follows.
-            if OneTime.move(host: host, user: user, toHost: newHost, toUser: newUser) {
-                bump("code/" + host + "\u{1}" + user)
-                bump("code/" + newHost + "\u{1}" + newUser)
-            }
+        if newHost == entry.host && newUser == entry.user {
+            guard let password else { return .failed }
+            return replacePassword(host: entry.host, user: entry.user, password: password, clear: entry.clear) { _, _, fields in
+                update(fields)
+            } ? .saved : .failed
+        }
+        let edit = updateLogin(host: entry.host, user: entry.user, newHost: newHost, newUser: newUser,
+                               password: password, clear: entry.clear, taken: { site, who in
+            Self.entry(host: site, user: who, clear: entry.clear) != nil
+        }, update: update)
+        if edit == .saved, !entry.clear, OneTime.move(host: entry.host, user: entry.user, toHost: newHost, toUser: newUser) {
+            bump("code/" + entry.id)
+            bump("code/" + newHost + "\u{1}" + newUser)
         }
         return edit
     }
 
     /// The storage boundary of a rename, with the keychain behind closures.
-    static func updateLogin(host: String, user: String, newHost: String, newUser: String, password: String?,
+    static func updateLogin(host: String, user: String, newHost: String, newUser: String, password: String?, clear: Bool = false,
                             taken: (String, String) -> Bool, update: ([String: Any]) -> OSStatus) -> LoginEdit {
         guard !host.isEmpty, !newHost.isEmpty, password?.isEmpty != true else { return .failed }
         guard !taken(newHost, newUser) else { return .taken }
@@ -442,13 +431,14 @@ enum Vault {
             guard let data = password.data(using: .utf8) else { return .failed }
             fields[kSecValueData as String] = data
         }
-        let before = changed.withLock { $0.writes["login/" + newHost + "\u{1}" + newUser] ?? 0 }
+        let destination = "login/" + Login.id(host: newHost, user: newUser, clear: clear)
+        let before = changed.withLock { $0.writes[destination] ?? 0 }
         let status = update(fields)
         if status == errSecDuplicateItem { return .taken }
         guard status == errSecSuccess else { return .failed }
         // Sync sees the old name go and the new one arrive.
-        bump("login/" + host + "\u{1}" + user)
-        bump("login/" + newHost + "\u{1}" + newUser, since: before)
+        bump("login/" + Login.id(host: host, user: user, clear: clear))
+        bump(destination, since: before)
         return .saved
     }
 
@@ -463,10 +453,10 @@ enum Vault {
     /// The storage boundary, also exercised with an in-memory writer. Only the
     /// secret goes through it; neither failure nor empty input marks sync dirty.
     @discardableResult
-    static func replacePassword(host: String, user: String, password: String,
+    static func replacePassword(host: String, user: String, password: String, clear: Bool = false,
                                 update: (String, String, [String: Any]) -> OSStatus) -> Bool {
         guard !host.isEmpty, !password.isEmpty, let data = password.data(using: .utf8) else { return false }
-        return writing("login/" + host + "\u{1}" + user) {
+        return writing("login/" + Login.id(host: host, user: user, clear: clear)) {
             update(host, user, [kSecValueData as String: data]) == errSecSuccess
         }
     }
@@ -484,25 +474,25 @@ enum Vault {
               let data = password.data(using: .utf8)
         else { return false }
 
-        let item = identity(host: host, user: user)
+        let freshKey = mine.merging([kSecAttrServer as String: host, kSecAttrAccount as String: user,
+                                     kSecAttrProtocol as String: clear ? kSecAttrProtocolHTTP : kSecAttrProtocolHTTPS]) { _, new in new }
+        let item = entry(host: host, user: user, clear: clear).flatMap(selected) ?? freshKey
         let fields = written(data, used: used, clear: clear, space: space, synced: record != nil)
 
-        return writing("login/" + host + "\u{1}" + user, from: record) { () -> Bool in
+        return writing("login/" + Login.id(host: host, user: user, clear: clear), from: record) { () -> Bool in
             let status = quietly { Keychain.update(item as CFDictionary, fields.update as CFDictionary) }
             if status == errSecSuccess { return true }
             guard status == errSecItemNotFound else { return false }
 
-            var fresh = item.merging(fields.add) { _, new in new }
+            var fresh = freshKey.merging(fields.add) { _, new in new }
             fresh[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlocked
             return quietly { Keychain.add(fresh as CFDictionary, nil) } == errSecSuccess
         }
     }
 
     /// What a save writes over an item already kept, and on a new one.
-    /// Whether it was kept from plain http rides with it, written on every
-    /// save: one from before this reads as https until it is next used on
-    /// an http page, a router's, and is marked then. The Space goes on a
-    /// new item, and on one here already only from a sync record.
+    /// A legacy item with no protocol is treated as HTTPS. The Space goes
+    /// on a new item, and on one here already only from a sync record.
     static func written(_ data: Data, used: Date?, clear: Bool, space: UUID?, synced: Bool) -> (update: [String: Any], add: [String: Any]) {
         var fields: [String: Any] = [
             kSecValueData as String: data,
@@ -537,12 +527,8 @@ enum Vault {
         // no secret is read for one the other browser can't replace.
         guard let listed = list(where: [:]) else { return 0 }
         var have: [String: Date?] = [:]
-        for row in listed {
-            guard let host = row[kSecAttrServer as String] as? String,
-                  let user = name(of: row)
-            else { continue }
-            have[host + "\u{1}" + user] = (row[kSecAttrComment as String] as? String)
-                .flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
+        for entry in entries(from: listed) {
+            have[entry.id] = .some(entry.used)
         }
         var kept = 0
         let total = found.logins.count
@@ -550,7 +536,7 @@ enum Vault {
             if index % 10 == 0 { progress?(index, total) }
             if let ours = have[login.id] {
                 guard replaces(theirs: login.used, ours: ours) else { continue }
-                if secret(host: login.host, user: login.user) == login.password { continue }
+                if password(host: login.host, user: login.user, clear: login.clear) == login.password { continue }
             }
             if save(host: login.host, user: login.user, password: login.password, used: login.used, clear: login.clear) {
                 kept += 1
@@ -606,9 +592,14 @@ enum Vault {
         save(host: login.host, user: login.user, password: login.password, used: Date(), clear: login.clear)
     }
 
-    static func forget(host: String, user: String, from record: Int64? = nil) {
-        removing("login/" + host + "\u{1}" + user, from: record) {
-            _ = quietly { Keychain.delete(identity(host: host, user: user) as CFDictionary) }
+    static func forget(host: String, user: String, clear: Bool = false, from record: Int64? = nil) {
+        if let entry = entry(host: host, user: user, clear: clear) { forget(entry, from: record) }
+    }
+
+    static func forget(_ entry: Entry, from record: Int64? = nil) {
+        guard let item = selected(entry) else { return }
+        removing("login/" + entry.id, from: record) {
+            _ = quietly { Keychain.delete(item as CFDictionary) }
         }
     }
 
@@ -715,7 +706,7 @@ enum Vault {
         var modified: Date?
         var clear: Bool
         var space: UUID? = nil
-        var id: String { host + "\u{1}" + user }
+        var id: String { Login.id(host: host, user: user, clear: clear) }
     }
 
     static func listed() -> [Listed]? {
@@ -810,19 +801,19 @@ enum Vault {
     /// A pick the person made goes without a second question, and the grace
     /// starts from that yes as from Yab's own. An agent's fill is still
     /// asked: the manager's question didn't say which sign-in it was for.
-    static func proveToFill(on host: String, agent: Bool = false, already: Bool = false, _ done: @escaping (Proven) -> Void) {
+    static func proveToFill(on site: String, agent: Bool = false, already: Bool = false, _ done: @escaping (Proven) -> Void) {
         guard Store.settings.bool(forKey: proveKey) else { done(.yes); return }
         if already, !agent {
             watchForLock()
             provenAt = Date()
         }
         if !asks(agent: agent, already: already, provenAt: provenAt) { done(.yes); return }
-        if agent, let elsewhere = provenElsewhere, elsewhere.site == registrable(host), Date().timeIntervalSince(elsewhere.at) < 120 {
+        if agent, let elsewhere = provenElsewhere, elsewhere.site == site, Date().timeIntervalSince(elsewhere.at) < 120 {
             provenElsewhere = nil
             done(.yes)
             return
         }
-        waiting.append((registrable(host), agent, done))
+        waiting.append((site, agent, done))
         guard waiting.count == 1 else { return }
         ask()
     }
@@ -946,7 +937,7 @@ enum Vault {
         var value = text.trimmingCharacters(in: .whitespaces)
         if !value.contains("://") { value = "https://" + value }
         guard let host = URL(string: value)?.host()?.lowercased() else { return "" }
-        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        return host
     }
 
     // MARK: - taking in an export
@@ -963,10 +954,10 @@ enum Vault {
         let found = logins(csv: text)
         var kept = 0, changed = 0, skipped = found.skipped
         for login in found.logins {
-            let before = secret(host: login.host, user: login.user)
+            let before = password(host: login.host, user: login.user, clear: login.clear)
             // Its two-factor key, as the system browser, 1Password, Bitwarden and the
             // rest write one beside the password: codes come from Yab too.
-            if let code = found.codes[login.host + "\u{1}" + login.user], OneTime.text(host: login.host, user: login.user) != code {
+            if !login.clear, let code = found.codes[login.host + "\u{1}" + login.user], OneTime.text(host: login.host, user: login.user) != code {
                 OneTime.save(code, host: login.host, user: login.user)
             }
             if before == login.password {

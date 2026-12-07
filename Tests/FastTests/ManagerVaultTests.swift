@@ -26,12 +26,18 @@ struct ManagerVaultTests {
         }
     }
 
-    @Test func sitesMatchByRegistrableDomain() {
-        #expect(V.matches(["https://accounts.google.com/signin"], host: "mail.google.com"))
-        #expect(V.matches(["github.com"], host: "github.com"))
-        #expect(!V.matches(["https://a.github.io"], host: "b.github.io"))
-        #expect(!V.matches(["https://evil-github.com"], host: "github.com"))
-        #expect(!V.matches([], host: "github.com"))
+    @Test func sitesMatchTheExactWebOrigin() {
+        let origin = "https://accounts.example.com"
+        #expect(V.matches(["https://ACCOUNTS.example.com:443/signin"], origin: origin))
+        #expect(V.matches(["accounts.example.com"], origin: origin))
+        #expect(!V.matches(["accounts.example.com"], origin: "http://accounts.example.com"))
+        #expect(V.matches(["http://accounts.example.com:80"], origin: "http://accounts.example.com"))
+        for address in ["https://mail.example.com", "https://example.com", "https://www.accounts.example.com",
+                        "http://accounts.example.com", "https://accounts.example.com:8443", "ftp://accounts.example.com"] {
+            #expect(!V.matches([address], origin: origin))
+        }
+        #expect(!V.matches([], origin: origin))
+        #expect(V.origin(URL(string: "accounts.example.com")) == nil)
     }
 
     /// Register 2492: only a real answer is kept for a site's 30 seconds.
@@ -65,9 +71,12 @@ struct ManagerVaultTests {
     @Test func bitwardenListDropsPasswords() throws {
         let json = """
         [{"id":"a1","type":1,"name":"GitHub","login":{"username":"me@x.com","password":"p","uris":[{"uri":"https://github.com"}]}},
+         {"id":"s1","type":1,"login":{"uris":[{"uri":"https://www.github.com"}]}},
+         {"id":"h1","type":1,"login":{"uris":[{"uri":"http://github.com"}]}},
+         {"id":"e1","type":1,"login":{"uris":[]}},
          {"id":"n1","type":2,"name":"Note"}]
         """
-        let logins = BitwardenCLI.logins(Data(json.utf8), host: "github.com")
+        let logins = BitwardenCLI.logins(Data(json.utf8), origin: "https://github.com")
         #expect(logins == [V.Login(provider: PasswordManagers.bitwarden, item: "a1", title: "GitHub", user: "me@x.com",
                                    urls: ["https://github.com"])])
         #expect(BitwardenCLI.state("locked") == .locked)
@@ -77,13 +86,14 @@ struct ManagerVaultTests {
     @Test func onePasswordFiltersBySiteAndReadsPurposes() {
         let list = """
         [{"id":"x","title":"GitHub","additional_information":"me","urls":[{"href":"https://github.com/login","primary":true}]},
-         {"id":"y","title":"Other","urls":[{"href":"https://example.com"}]}]
+         {"id":"y","title":"Other","urls":[{"href":"https://www.github.com"}]}]
         """
-        #expect(OnePasswordCLI.logins(Data(list.utf8), host: "github.com").map(\.item) == ["x"])
+        #expect(OnePasswordCLI.logins(Data(list.utf8), origin: "https://github.com").map(\.item) == ["x"])
         let item = """
-        {"id":"x","fields":[{"id":"username","purpose":"USERNAME","value":"me"},{"id":"password","purpose":"PASSWORD","value":"pw"}]}
+        {"id":"x","urls":[{"href":"https://github.com/login"}],"fields":[{"id":"username","purpose":"USERNAME","value":"me"},{"id":"password","purpose":"PASSWORD","value":"pw"}]}
         """
-        let secret = OnePasswordCLI.secret(Data(item.utf8))
+        let secret = OnePasswordCLI.secret(Data(item.utf8), origin: "https://github.com")
+        #expect(OnePasswordCLI.secret(Data(item.utf8), origin: "http://github.com") == nil)
         #expect(secret?.user == "me" && secret?.password == "pw")
     }
 
@@ -254,7 +264,7 @@ struct ManagerVaultTests {
           sync) ok && echo "Syncing complete." ;;
           list) ok || { echo "Vault is locked." >&2; exit 1; }
                 echo '[{"id":"a1","type":1,"name":"Fixture","login":{"username":"fixture-user","password":"fixture-password","uris":[{"uri":"http://127.0.0.1/login"}]}}]' ;;
-          get) ok || exit 1; echo '{"id":"a1","type":1,"login":{"username":"fixture-user","password":"fixture-password"}}' ;;
+          get) ok || exit 1; echo '{"id":"a1","type":1,"login":{"username":"fixture-user","password":"fixture-password","uris":[{"uri":"http://127.0.0.1"}]}}' ;;
           create) ok || exit 1; base64 -D > "\(created.path)"; echo '{"id":"new"}' ;;
           *) exit 2 ;;
         esac
@@ -279,7 +289,7 @@ struct ManagerVaultTests {
         case "$1 $2" in
           "whoami "*) [ -e "\(allowed)" ] && echo '{"user_uuid":"u"}' || { echo "not signed in" >&2; exit 1; } ;;
           "item get") [ -e "\(allowed)" ] || { echo asked >> "\(asked)"; touch "\(allowed)"; }
-                      echo '{"id":"o1","fields":[{"id":"username","purpose":"USERNAME","value":"op-user"},{"id":"password","purpose":"PASSWORD","value":"op-secret"}]}' ;;
+                      echo '{"id":"o1","urls":[{"href":"https://site.test"}],"fields":[{"id":"username","purpose":"USERNAME","value":"op-user"},{"id":"password","purpose":"PASSWORD","value":"op-secret"}]}' ;;
           *) exit 2 ;;
         esac
         """
@@ -299,21 +309,22 @@ struct ManagerVaultTests {
         let stand = try standIn()
         let bw = BitwardenCLI(tool: ManagerTool(names: ["bw"], key: "BW", at: stand.path))
         #expect(await bw.state() == .locked)
-        await #expect(throws: V.Failure.locked) { try await bw.logins(for: "127.0.0.1") }
+        await #expect(throws: V.Failure.locked) { try await bw.logins(for: "http://127.0.0.1") }
         #expect(await bw.unlock("wrong") == false)
         #expect(await bw.unlock("right"))
         #expect(await bw.state() == .open)
-        let logins = try await bw.logins(for: "127.0.0.1")
+        let logins = try await bw.logins(for: "http://127.0.0.1")
         #expect(logins.map(\.user) == ["fixture-user"])
         let secret = try await bw.secret(logins[0])
         #expect(secret.password == "fixture-password")
         // Opened with the saved unlock password: nobody was asked for it,
         // so Yab's own Touch ID still stands before it fills.
         #expect(!secret.proven)
-        try await bw.save(host: "example.com", user: "new-user", password: "right-new")
+        try await bw.save(origin: "http://example.com", user: "new-user", password: "right-new")
         let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: stand.created)) as? [String: Any]
         let login = saved?["login"] as? [String: Any]
         #expect(login?["username"] as? String == "new-user" && login?["password"] as? String == "right-new")
+        #expect((login?["uris"] as? [[String: Any]])?.first?["uri"] as? String == "http://example.com")
         await bw.lock()
         #expect(await bw.state() == .locked)
     }

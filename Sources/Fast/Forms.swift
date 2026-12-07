@@ -32,7 +32,7 @@ final class FormRelay: NSObject, PageScriptReceiving {
                     tab?.sentSignIn(user: body["user"] as? String ?? "", password: body["password"] as? String ?? "",
                                     frame: message.frame)
                 case "name":
-                    tab?.namedAccount(body["user"] as? String ?? "", on: origin.host.lowercased())
+                    tab?.namedAccount(body["user"] as? String ?? "", on: origin.host.lowercased(), scheme: origin.scheme)
                 case "focus":
                     tab?.frameCaret(body, in: message.frame)
                 default:

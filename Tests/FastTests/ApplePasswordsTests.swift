@@ -625,7 +625,7 @@ struct ApplePasswordsTests {
             return answer
         }
         let vault = AppleVault(passwords: passwords, connect: { true })
-        let logins = try await vault.logins(for: "site.test")
+        let logins = try await vault.logins(for: "https://site.test")
         #expect(logins.map(\.user) == ["ann"])
         let secret = try await vault.secret(logins[0])
         #expect(secret.password == "fixture-secret")
@@ -633,6 +633,20 @@ struct ApplePasswordsTests {
         #expect(peer.count(5) == 1)
         // No list for a site yet: nothing said, so not proven.
         #expect(await passwords.asksBeforeFilling("other.test") == false)
+    }
+
+    @Test func appleOnlyReturnsTheSelectedSitesPassword() async throws {
+        let (peer, passwords) = try await savePeer { cmd, _ in
+            ["STATUS": 0, "Entries": [["USR": "ann", "PWD": "fixture",
+                                       "sites": [cmd == 4 ? "site.test" : "www.site.test"]]]]
+        }
+        let adapter = AppleVault(passwords: passwords, connect: { true })
+        let insecure = try await adapter.logins(for: "http://site.test")
+        #expect(insecure.isEmpty && peer.count(5) == 0)
+        let secure = try await adapter.logins(for: "https://site.test")
+        let row = try #require(secure.first)
+        await #expect(throws: ApplePasswords.Failure.unexpected) { try await adapter.secret(row) }
+        #expect(peer.count(5) == 1)
     }
 
     @Test(arguments: [1, 2, 5, 6, 8])
@@ -683,11 +697,11 @@ struct ApplePasswordsTests {
             return await passwords.isPaired
         })
         if yes {
-            try await vault.save(host: "site.test", user: "ann", password: "fixture-secret")
+            try await vault.save(origin: "https://site.test", user: "ann", password: "fixture-secret")
             #expect(peer.count(6) == 1)
         } else {
             await #expect(throws: ApplePasswords.Failure.notPaired) {
-                try await vault.save(host: "site.test", user: "ann", password: "fixture-secret")
+                try await vault.save(origin: "https://site.test", user: "ann", password: "fixture-secret")
             }
             #expect(peer.count(6) == 0)
         }
@@ -701,7 +715,7 @@ struct ApplePasswordsTests {
             try? await passwords.finishPairing(code: "123456")
             return await passwords.isPaired
         })
-        try await vault.save(host: "site.test", user: "ann", password: "fixture-secret")
+        try await vault.save(origin: "https://site.test", user: "ann", password: "fixture-secret")
         #expect(peer.count(6) == 2)
         #expect(await passwords.isPaired)
     }
@@ -745,7 +759,7 @@ extension ApplePasswordsTests {
         }
         defer { peer.server?.cancel() }
         let adapter = AppleVault(passwords: passwords, connect: { false })
-        let login = Login(host: "github.com", user: user, password: "fixture-secret")
+        let login = Login(host: "www.github.com", user: user, password: "fixture-secret")
         #expect(await PasswordSaveDecision.check(login, known: [], apple: adapter) == .none)
         #expect(peer.count(4) == 1)
         #expect(peer.count(5) == 1)
@@ -817,8 +831,8 @@ extension ApplePasswordsTests {
     /// Existing test-only helper hook and encrypted peer, real production
     /// ManagerVaults.fill, and real WebKit DOM. Never Apple's real helper.
     @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["YAB_NATIVE_TEST_HOST"] == "1"),
-                     arguments: [false, true])
-    func aListedAppleLoginFillsOnlyItsAdmittedSite(shared: Bool) async throws {
+                     arguments: ["login.requested.test", "www.requested.test", "account.shared.invalid", "http://login.requested.test"])
+    func aListedAppleLoginFillsOnlyItsAdmittedSite(stored: String) async throws {
         try #require(NSApp.isRunning)
         try #require(Store.testing)
         let passwords = ApplePasswords.shared
@@ -826,7 +840,6 @@ extension ApplePasswordsTests {
         // replace or stop an existing peer, synthetic or otherwise.
         try #require(await passwords.processIdentifier == nil)
         let asked = "login.requested.test"
-        let stored = shared ? "account.shared.invalid" : "www.requested.test"
         let peer = try SavePeer()
         let program = try helper(ending: "raise SystemExit(0)", beforeProof: peer.keeping, logins: peer.relay)
         let previous = ProcessInfo.processInfo.environment["YAB_APPLE_HELPER"]
@@ -885,14 +898,19 @@ extension ApplePasswordsTests {
             try #require(owned != nil)
             try await passwords.finishPairing(code: "123456")
             let adapter = AppleVault()
-            let rows = try await adapter.logins(for: asked)
-            let row = try #require(rows.first)
-            #expect(rows.count == 1)
-            #expect(row.urls.contains(stored))
+            let origin = "https://" + asked
+            let rows = try await adapter.logins(for: origin)
             #expect(peer.count(4) == 1)
             #expect(peer.body(4)["URL"] == asked)
             #expect(peer.count(5) == 0)
 
+            guard stored == asked else {
+                #expect(rows.isEmpty)
+                await closePeer()
+                return
+            }
+            let row = try #require(rows.first)
+            #expect(rows.count == 1 && row.urls == [origin])
             let config = WKWebViewConfiguration()
             config.websiteDataStore = .nonPersistent()
             let tab = Tab(bench: true, configuration: config, factory: .webKitOnly)
@@ -926,10 +944,10 @@ extension ApplePasswordsTests {
             #expect(peer.body(5)["USR"] == "fixture-user")
             #expect((try? await web.fixtureExpression("document.getElementById('user').value === 'fixture-user' && document.getElementById('pass').value === 'fixture-only-password'")) as? Bool == true)
 
-            // A listed row cannot be replayed at an unrelated third host.
+            // A listed row cannot be replayed at a sibling host.
             let other = Tab(bench: true, configuration: config, factory: .webKitOnly)
             ownedTabs.append(other)
-            other.setAddressOptimistically(URL(string: "https://unrelated.other.invalid/login")!)
+            other.setAddressOptimistically(URL(string: "https://other.requested.test/login")!)
             _ = other.page
             var denied: Tab.Filled?
             ManagerVaults.fill(row, into: other, caret: true) { denied = $0 }

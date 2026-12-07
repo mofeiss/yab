@@ -1324,8 +1324,8 @@ extension Browser {
             if going > 0 { return "\(going) downloading" }
             return loot.kept.isEmpty ? "" : "\(loot.kept.count) file\(loot.kept.count == 1 ? "" : "s")"
         case .passwords:
-            guard let host = active?.address?.host(), !host.isEmpty else { return "" }
-            return "for \(Browser.site(host)) and every site"
+            guard let host = Vault.webHost(active?.address) else { return "" }
+            return "for \(host) and every site"
         case .autofill: return ""
         case .history: return "search what you have visited"
         case .bookmarks:

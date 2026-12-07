@@ -291,7 +291,7 @@ extension Browser {
         let form = PageForm(tab: tab.id, login: suggesting?.tab == tab.id ? suggesting?.site : nil,
                             wallet: walletList?.tab == tab.id ? walletList : nil,
                             box: tab.caretBox ?? Tab.CaretBox(password: tab.fieldSecret, lines: false, label: "", signIn: true),
-                            host: curtain.host(of: tab.address) ?? "", origin: Tab.originOf(tab.address))
+                            host: tab.address?.host()?.lowercased() ?? "", origin: Tab.originOf(tab.address))
         dropChoice()
         walletList = nil
         openPlace(place, form: form)
@@ -381,7 +381,7 @@ extension Browser {
         query.form = PageForm(tab: tab.id,
                               login: suggesting?.tab == tab.id ? suggesting?.site : nil,
                               wallet: wallet,
-                              box: box, host: curtain.host(of: tab.address) ?? "",
+                              box: box, host: tab.address?.host()?.lowercased() ?? "",
                               origin: Tab.originOf(tab.address))
         // The list hanging under the box goes: the field has the keyboard
         // now, and its arrows are the field's.
@@ -402,7 +402,8 @@ extension Browser {
         let snippetsKey: String = place == .snippets ? MailSnippets.shared.all.map { one -> String in
             "\(one.id)\(one.name)\(one.body.hashValue)\(one.uses)\(one.mailOnly)\(one.hotkey)"
         }.joined() : ""
-        let key = ["\(ObjectIdentifier(self))", place.rawValue, typed, "\(query.placeFilter)", "\(loot.version)", active?.address?.host() ?? "",
+        let pageKey = place == .passwords ? Tab.originOf(passwordPage) : active?.address?.host() ?? ""
+        let key = ["\(ObjectIdentifier(self))", place.rawValue, typed, "\(query.placeFilter)", "\(loot.version)", pageKey,
                    "\(stock.logins.count).\(stock.cards.count).\(stock.addresses.count).\(stock.asked).\(stock.visits.count)",
                    "\(stock.shared.count).\(stock.weak.count).\(stock.leaked.count).\(stock.codes.count).\(stock.version).\(stock.wallets?.count ?? -1)",
                    stock.site ?? "", query.edit.map { $0.new ? $0.title + $0.value("title") : "" } ?? "",
@@ -611,9 +612,13 @@ extension Browser {
         return "\(Int(seconds / 3600)) h left"
     }
 
+    private var passwordPage: URL? {
+        query.form == nil ? active?.address : formTab()?.1.address
+    }
+
     private func loginItems(_ filter: Int) -> [PlaceItem] {
-        let here = active?.address?.host()?.lowercased() ?? ""
-        let site = here.isEmpty ? "" : Vault.registrable(here)
+        let page = passwordPage
+        func matches(_ entry: Vault.Entry) -> Bool { Vault.matches(page, host: entry.host, clear: entry.clear) }
         let codes = query.stock.codes
         let stock = query.stock
         let warnings = PasswordListWarnings(stock: stock)
@@ -630,12 +635,12 @@ extension Browser {
                 }
             }
             .sorted { ($0.used ?? $0.saved ?? .distantPast) > ($1.used ?? $1.saved ?? .distantPast) }
-        let mine = list.filter { !site.isEmpty && Vault.registrable($0.host) == site }
+        let mine = list.filter(matches)
         // Used lately: the latest first, as they were used.
-        let rest = list.filter { site.isEmpty || Vault.registrable($0.host) != site }
+        let rest = list.filter { !matches($0) }
             .sorted { filter == 1 ? ($0.used ?? .distantPast) > ($1.used ?? .distantPast) : $0.host == $1.host ? $0.user < $1.user : $0.host < $1.host }
         return (mine.map { ($0, "This Site") } + rest.map { ($0, "All Accounts") }).map { entry, section in
-            PlaceItem(id: "login." + entry.id, section: section, title: entry.host,
+            PlaceItem(id: "login." + entry.id, section: section, title: entry.clear ? "http://" + entry.host : entry.host,
                       source: entry.user + (codes.contains(entry.id) ? " · One-time code" : "") + (entry.space.flatMap { names[$0] }.map { " · " + $0 } ?? ""),
                       tile: .site(entry.host),
                       tag: stock.leaked[entry.id] != nil ? "leaked" : (stock.shared[entry.id] ?? 0) > 0 ? "reused" : stock.weak.contains(entry.id) ? "weak" : nil,
@@ -955,7 +960,7 @@ extension Browser {
                 DispatchQueue.global(qos: .userInitiated).async {
                     var lines = ["name,url,username,password,note"]
                     for login in Vault.all() {
-                        lines.append([login.host, "https://" + login.host, login.user, login.password, ""].map(Browser.cell).joined(separator: ","))
+                        lines.append([login.host, (login.clear ? "http://" : "https://") + login.host, login.user, login.password, ""].map(Browser.cell).joined(separator: ","))
                     }
                     try? (lines.joined(separator: "\n") + "\n").data(using: .utf8)?.write(to: url, options: .atomic)
                 }
@@ -1528,16 +1533,6 @@ extension Browser {
         return (form, tab)
     }
 
-    /// Whether a login is the page's own: the same site, and not a page
-    /// sent in the clear for one kept from https.
-    private func loginFits(_ entry: Vault.Entry, _ form: PageForm, _ tab: Tab) -> Bool {
-        guard !form.host.isEmpty, Vault.registrable(entry.host) == Vault.registrable(form.host) else { return false }
-        if tab.address?.scheme?.lowercased() == "http" {
-            return Vault.logins(for: entry.host).first { $0.user == entry.user }?.clear == true
-        }
-        return true
-    }
-
     /// What ↩ does with a login where the caret was: into the password box
     /// it goes alone, the name typed kept; from the name box yab writes the
     /// name and the password both, as the list under the box does. Another
@@ -1546,7 +1541,7 @@ extension Browser {
 
     private func loginGoes(_ entry: Vault.Entry) -> LoginGoes {
         guard let (form, tab) = formTab(), let box = form.box else { return .copies }
-        guard loginFits(entry, form, tab) else { return .copies }
+        guard Vault.matches(tab.address, host: entry.host, clear: entry.clear) else { return .copies }
         if box.password { return .pastes }
         // A box asking for the site's one-time code, and the login has one.
         if Browser.asksCode(box), query.stock.codes.contains(entry.id) { return .code }
@@ -1565,17 +1560,19 @@ extension Browser {
             let detail = file.multiple && count > 0 ? "\(count) file\(count == 1 ? "" : "s")" : site
             return PlaceTarget(what: file.label, host: detail)
         }
-        guard let item = placeItem, let (form, _) = formTab(), let box = form.box else { return nil }
+        guard let item = placeItem, let (form, tab) = formTab(), let box = form.box else { return nil }
         let site = Browser.site(form.host)
         switch item.what {
         case .login(let entry):
+            let site = form.host
             switch loginGoes(entry) {
             case .pastes: return PlaceTarget(what: "Password", host: site)
             case .fills: return PlaceTarget(what: "Sign-in", host: site)
             case .code: return PlaceTarget(what: box.label.isEmpty ? "Code" : box.label, host: site)
             case .copies:
-                if Vault.registrable(entry.host) != Vault.registrable(form.host) {
-                    return PlaceTarget(what: "\(Browser.site(entry.host))’s, not \(site)’s", host: "", refused: true)
+                if !Vault.matches(tab.address, host: entry.host, clear: entry.clear) {
+                    let saved = (entry.clear ? "http://" : "https://") + entry.host
+                    return PlaceTarget(what: "Saved for \(saved)", host: "", refused: true)
                 }
                 return nil
             }
@@ -1595,7 +1592,7 @@ extension Browser {
         guard let (form, current) = formTab(), current === tab, loginGoes(entry) == action else { return nil }
         let address = tab.address
         do {
-            let password = try Vault.passwordForFill(host: entry.host, user: entry.user)
+            let password = try Vault.passwordForFill(entry)
             guard tab.address == address, let (target, current) = formTab(), current === tab,
                   target.origin == form.origin, loginGoes(entry) == action else {
                 announce("The sign-in page changed", mark: "key")
@@ -1618,7 +1615,7 @@ extension Browser {
         var out: [FieldAction] = []
         let copy = FieldAction(id: "copy", title: "Copy Password", keys: Keymap.shared.text(.fieldCopy), symbol: "yab.copyframe.key", group: 1) {
             self.proveOwner("copy the password for \(entry.host)") {
-                guard let password = Vault.password(host: entry.host, user: entry.user) else { return }
+                guard let password = Vault.password(entry) else { return }
                 self.copySecret(password)
             }
         }
@@ -1632,7 +1629,7 @@ extension Browser {
                     tab.namedAccount(entry.user)
                     tab.fill(user: entry.user, password: password) { [weak self] filled in
                         switch filled {
-                        case .filled: Vault.touch(Login(host: entry.host, user: entry.user, password: "", used: entry.used))
+                        case .filled: Vault.touch(Login(host: entry.host, user: entry.user, password: "", used: entry.used, clear: entry.clear))
                         case .gone: self?.toaster.pop("The sign-in fields are gone", mark: "exclamationmark.triangle")
                         case .refused: break
                         case .unasked: self?.cantAskToFill()
@@ -1652,7 +1649,7 @@ extension Browser {
                         }
                         self?.pastePassword(password, into: tab, origin: form.origin) { pasted in
                             if pasted {
-                                Vault.touch(Login(host: entry.host, user: entry.user, password: "", used: entry.used))
+                                Vault.touch(Login(host: entry.host, user: entry.user, password: "", used: entry.used, clear: entry.clear))
                             } else {
                                 self?.announce("Select the password field again", mark: "key")
                             }
@@ -1691,21 +1688,22 @@ extension Browser {
                 return
             }
             self.proveOwner("show the password for \(entry.host)") {
-                guard let password = Vault.password(host: entry.host, user: entry.user) else { return }
+                guard let password = Vault.password(entry) else { return }
                 self.query.revealed = (id: "login." + entry.id, text: password)
             }
         })
         out.append(FieldAction(id: "edit", title: "Edit Login…", keys: Keymap.shared.text(.fieldEdit), symbol: "yab.key.pen", group: 2) {
             self.editPassword(entry)
         })
-        out.append(FieldAction(id: "page", title: "Open \(entry.host)", keys: Keymap.shared.text(.fieldPage), symbol: "yab.arrowout", group: 2, image: ActionIcons.site(URL(string: "https://" + entry.host))) {
-            guard let url = URL(string: "https://" + entry.host) else { return }
+        let siteURL = (entry.clear ? "http://" : "https://") + entry.host
+        out.append(FieldAction(id: "page", title: "Open \(entry.host)", keys: Keymap.shared.text(.fieldPage), symbol: "yab.arrowout", group: 2, image: ActionIcons.site(URL(string: siteURL))) {
+            guard let url = URL(string: siteURL) else { return }
             self.close()
             self.open(url, foreground: true)
         })
         out.append(FieldAction(id: "change", title: "Change Password on \(Browser.site(entry.host))", symbol: "yab.globe.pen", group: 2) {
             // The address sites agree on; one without it sends you home.
-            guard let url = URL(string: "https://" + entry.host + "/.well-known/change-password") else { return }
+            guard let url = URL(string: siteURL + "/.well-known/change-password") else { return }
             self.close()
             self.open(url, foreground: true)
         })
@@ -2056,19 +2054,19 @@ extension Browser {
     /// page gets the keyboard back first, and only the page the field came
     /// up over takes them.
     private func pastePassword(_ text: String, into tab: Tab, origin: String, done: @escaping (Bool) -> Void) {
-        guard let web = tab.builtPage else { done(false); return }
-        let address = tab.address
+        guard let web = tab.builtPage, let address = tab.address else { done(false); return }
         handBack(to: tab)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
             guard self.offersAutofill(tab), tab.builtPage === web, tab.address == address,
                   Tab.originOf(tab.address) == origin else { done(false); return }
-            web.call(Self.pasteIntoPassword, arguments: ["text": text], in: .yab) { result in
+            web.call(Self.pasteIntoPassword, arguments: ["text": text, "page": address.absoluteString], in: .yab) { result in
                 done((try? result.get()) as? Bool == true)
             }
         }
     }
 
     static let pasteIntoPassword = """
+    if (location.origin !== new URL(page).origin) return false;
     let box = document.activeElement;
     while (box && box.shadowRoot && box.shadowRoot.activeElement) box = box.shadowRoot.activeElement;
     if (!(box instanceof HTMLInputElement) || box.type !== 'password' || box.disabled || box.readOnly) return false;
@@ -2078,9 +2076,10 @@ extension Browser {
     func type(_ text: String, into tab: Tab, origin: String) {
         guard let web = tab.builtPage else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-            guard Tab.originOf(tab.address) == origin else { return }
+            guard tab.builtPage === web, let page = tab.address, Tab.originOf(page) == origin else { return }
             web.window?.makeFirstResponder(web)
-            web.call("document.execCommand('insertText', false, text)", arguments: ["text": text], in: .page) { _ in }
+            web.call("if (location.origin === new URL(page).origin) document.execCommand('insertText', false, text)",
+                     arguments: ["text": text, "page": page.absoluteString], in: .yab) { _ in }
         }
     }
 

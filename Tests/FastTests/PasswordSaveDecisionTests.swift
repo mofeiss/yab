@@ -12,7 +12,7 @@ struct PasswordSaveDecisionTests {
         func logins(for host: String) async throws -> [ManagerVault.Login] {
             if unavailable { throw ManagerVault.Failure.locked }
             return rows.map { .init(provider: provider, item: $0.password, title: $0.user,
-                                    user: $0.user, urls: [$0.host]) }
+                                    user: $0.user, urls: [($0.clear ? "http://" : "https://") + $0.host]) }
         }
         func secret(_ login: ManagerVault.Login) async throws -> ManagerVault.Secret {
             .init(user: login.user, password: login.item)
@@ -28,12 +28,20 @@ struct PasswordSaveDecisionTests {
         }
     }
 
-    @MainActor @Test func subdomainAndHostCaseUseTheSameSite() async {
-        let kept = Login(host: "www.github.com", user: UUID().uuidString, password: "fixture")
-        var submitted = kept
-        submitted.host = "GITHUB.COM"
-        #expect(await PasswordSaveDecision.check(submitted, known: [kept], apple: nil) == .none)
-        #expect(await PasswordSaveDecision.check(submitted, known: [], apple: Apple(rows: [kept])) == .none)
+    @MainActor @Test func saveComparisonRequiresTheSameProtocolAndFullHost() async {
+        for clear in [true, false] {
+            let kept = Login(host: "www.example.test", user: UUID().uuidString, password: "fixture", clear: clear)
+            PasswordSaveDecision.remember(host: kept.host, user: kept.user, password: kept.password, clear: clear)
+            for (host, submittedClear, expected) in [("WWW.EXAMPLE.TEST", clear, PasswordSaveDecision.none),
+                                                     ("www.example.test", !clear, .save),
+                                                     ("example.test", clear, .save), ("login.example.test", clear, .save)] {
+                var submitted = kept
+                submitted.host = host
+                submitted.clear = submittedClear
+                #expect(await PasswordSaveDecision.check(submitted, known: [kept], apple: nil) == expected)
+                #expect(await PasswordSaveDecision.check(submitted, known: [], apple: Apple(rows: [kept])) == expected)
+            }
+        }
     }
 
     @MainActor @Test func changedPasswordIsUpdateInEitherStore() async {

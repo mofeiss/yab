@@ -214,10 +214,12 @@ extension Browser {
         let space = challenge
         let host = space.host.lowercased()
         // This Mac itself is never read on the way, whatever the scheme.
-        let clear = space.scheme?.lowercased() == "http" && !Dialogs.isLoopback(host)
+        let clear = space.scheme?.lowercased() == "http"
+        let web = ["http", "https"].contains(space.scheme?.lowercased() ?? "")
+        let site = (clear ? "http://" : "https://") + host
         // Kept a moment ago and turned away: not a password worth keeping.
-        if challenge.previousFailureCount > 0, let user = Dialogs.justKept.removeValue(forKey: host) {
-            Vault.forget(host: host, user: user)
+        if web, challenge.previousFailureCount > 0, let user = Dialogs.justKept.removeValue(forKey: site) {
+            Vault.forget(host: host, user: user, clear: clear)
         }
         if let tab = (webView as? any PageHandle).flatMap({ self.tab(owning: $0) }) {
             var question = PageAsk(kind: .signIn(space.realm ?? ""), host: host)
@@ -225,14 +227,13 @@ extension Browser {
             // no one has got anything wrong yet.
             question.failed = challenge.previousFailureCount > 0
                 && !challenge.proposedPasswordIsEmpty
-            question.clear = clear
+            question.clear = clear && !Dialogs.isLoopback(host)
             // What Passwords keeps for this very host fills the card, so a
             // Return signs in; a password kept from https never goes to a
             // site asking over plain http.
             // This Space's first, as the list under a sign-in box has them.
             let here = loginSpace(tab)
-            if !question.failed, let login = SuggestRows.hereFirst(Vault.logins(for: host), here: here, spaces: loginSpaceNames)
-                .first(where: { !clear || $0.clear }) {
+            if web, !question.failed, let login = SuggestRows.hereFirst(Vault.logins(matching: host, clear: clear), here: here, spaces: loginSpaceNames).first {
                 question.text = login.user
                 question.secret = login.password
                 question.kept = true
@@ -246,9 +247,9 @@ extension Browser {
                     completionHandler(.cancel)
                     return
                 }
-                if answered.ticked, !answered.kept, !answered.secret.isEmpty {
+                if web, answered.ticked, !answered.kept, !answered.secret.isEmpty {
                     Vault.save(host: host, user: answered.text, password: answered.secret, used: Date(), clear: clear, space: here)
-                    Dialogs.justKept[host] = answered.text
+                    Dialogs.justKept[site] = answered.text
                 }
                 completionHandler(.credential(user: answered.text, password: answered.secret))
             }

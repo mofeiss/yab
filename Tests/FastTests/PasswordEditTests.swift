@@ -307,7 +307,7 @@ struct PasswordEditTests {
         let old = entry()
         let newHost = "moved-\(UUID().uuidString).invalid"
         let oldItem = "login/" + old.id
-        let newItem = "login/" + newHost + "\u{1}" + "new@example.invalid"
+        let newItem = "login/" + Login.id(host: newHost, user: "new@example.invalid", clear: old.clear)
         let marks = Vault.localChanges()[newItem] ?? 0
         var fields: [String: Any] = [:]
         let result = Vault.updateLogin(host: old.host, user: old.user, newHost: newHost, newUser: "new@example.invalid",

@@ -104,8 +104,8 @@ extension Browser {
             let yes = await Questions.shared.ask(question)
             if yes {
                 for entry in entries {
-                    Vault.forget(host: entry.host, user: entry.user)
-                    OneTime.forget(host: entry.host, user: entry.user)
+                    Vault.forget(entry)
+                    if !entry.clear { OneTime.forget(host: entry.host, user: entry.user) }
                 }
             }
             returning?.restore()

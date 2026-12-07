@@ -726,6 +726,7 @@ extension Browser {
 
     /// A login's code box: the key added or taken away.
     func codeActions(_ entry: Vault.Entry) -> [FieldAction] {
+        guard !entry.clear else { return [] }
         guard query.stock.codes.contains(entry.id) else {
             return [FieldAction(id: "addcode", title: "Add One-Time Code…", symbol: "yab.clock.plus", group: 2) {
                 self.beginEdit(.code(host: entry.host, user: entry.user))

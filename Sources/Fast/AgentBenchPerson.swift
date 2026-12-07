@@ -227,10 +227,14 @@ extension Bench {
             return
         }
         guard let tab = own(), let session else { return }
-        guard let host = tab.address?.host else { answer(["error": "no site in that tab"]); return }
+        guard let url = tab.address, let host = url.host()?.lowercased(),
+              let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme) else {
+            answer(["error": "no site in that tab"]); return
+        }
+        let site = scheme + "://" + host
         // Yab's own login first, whichever managers are connected; then
         // each connected manager's own menu on the page, in order.
-        let saved = browser.prefs.usesYabPasswords ? AgentFiles.users(for: host) : []
+        let saved = browser.prefs.usesYabPasswords ? AgentFiles.users(for: url) : []
         guard !saved.isEmpty else {
             // A manager Yab reads itself first (ManagerVaults), then the
             // managers' own menus on the page.
@@ -241,7 +245,7 @@ extension Bench {
             }
             return
         }
-        let key = "signin:" + Vault.registrable(host)
+        let key = "signin:" + site
         // Which account, when the task says: the one of that name. When
         // there are several and it doesn't, the agent is told which
         // there are rather than handed the last one used: signing in to
@@ -256,7 +260,7 @@ extension Bench {
             if browser.prefs.asking(session) != .ask { AgentFiles.shared.signIns[session + key] = (user, Date()) }
             tab.chosen = user
         } else if names.count > 1, AgentFiles.shared.signIns[session + key] == nil, browser.prefs.asking(session) == .auto {
-            answer(["error": "Yab has \(names.count) accounts saved for \(Vault.registrable(host)): \(names.joined(separator: ", ")). Call sign_in again with user set to the one this task is for; if the task doesn't say, ask the user"])
+            answer(["error": "Yab has \(names.count) accounts saved for \(site): \(names.joined(separator: ", ")). Call sign_in again with user set to the one this task is for; if the task doesn't say, ask the user"])
             return
         }
         // Bypass never asks: the last account used there, as before,
@@ -278,7 +282,7 @@ extension Bench {
                 return
             }
             let users = Array(Set(saved.map(\.user))).sorted()
-            var permit = AgentPermit(kind: .signIn(host: Vault.registrable(host), users: users), session: session, detail: users.count == 1 ? "as \(users[0])" : "")
+            var permit = AgentPermit(kind: .signIn(host: site, users: users), session: session, detail: users.count == 1 ? "as \(users[0])" : "")
             permit.draft = ""
             agents.ask(tab, permit)
             answer(["error": "signing in waits for the person's yes; asking them now", "asking": true])
@@ -289,7 +293,8 @@ extension Bench {
         let entry = saved.first { $0.user == user } ?? saved[0]
         AgentPage.run(tab, AgentFiles.submit, ["phase": "focus"]) { _ in
             // Read now, handed straight to the page, never to the agent.
-            let secret = Vault.password(host: entry.host, user: entry.user) ?? ""
+            guard Vault.matches(tab.address, host: entry.host, clear: entry.clear) else { answer(["error": "the sign-in page changed"]); return }
+            let secret = Vault.password(entry) ?? ""
             guard !secret.isEmpty else {
                 answer(["error": "the keychain didn't hand over the saved password for \(entry.host): call handoff so the person signs in"])
                 return

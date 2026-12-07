@@ -257,7 +257,8 @@ enum Chromium {
             for row in rows where !row.never {
                 let host = Vault.host(of: row.origin)
                 guard !host.isEmpty else { continue }
-                seen.insert(host + "\u{1F}" + row.user)
+                let scheme = row.origin.lowercased().hasPrefix("http://") ? "http://" : "https://"
+                seen.insert(scheme + host + "\u{1F}" + row.user)
             }
         }
         return seen.count
@@ -304,11 +305,8 @@ enum Chromium {
         return Found(logins: newest(logins), never: never)
     }
 
-    /// One login a site and name, the one used last. Rows collide more than
-    /// they look: www.example.com and example.com are one host here, and a
-    /// profile's and another's are one list, and which one the file happens
-    /// to list first is no reason to keep it. One never used is the oldest.
-    /// In the order first seen.
+    /// Keep the most recently used login for each scheme, host and user
+    /// across imported profiles, in the order first seen.
     static func newest(_ logins: [Login]) -> [Login] {
         var best: [String: Login] = [:]
         var order: [String] = []

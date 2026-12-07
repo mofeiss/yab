@@ -370,7 +370,7 @@ enum SuggestRows {
             only.quick = true
             only.used = nil
             switch only.kind {
-            case .managed, .entry: only.detail += " · " + Vault.registrable(host)
+            case .managed, .entry: only.detail += " · " + host
             default: break
             }
             return [only]
@@ -480,8 +480,8 @@ final class ManagerLists {
     /// since; `changed` after each step that changes the rows. Only real
     /// answers are kept: a list that timed out or failed is shown as
     /// nothing found, and the next focus or keystroke asks again.
-    func look(_ host: String, changed: @escaping @MainActor () -> Void) {
-        let site = Vault.registrable(host)
+    func look(_ address: URL?, changed: @escaping @MainActor () -> Void) {
+        guard let site = ManagerVault.origin(address) else { return }
         if answering, sites[site] != nil { return }
         let readable = ManagerVaults.readable
         if let kept = sites[site], ManagerVaults.stillTrue(kept.complete, at: kept.at, states: kept.states, readable: readable) { return }
@@ -506,7 +506,7 @@ final class ManagerLists {
                 found.states[id] = state
                 ManagerVaults.lastState[id] = state
                 if state == .open {
-                    let read = try? await adapter.logins(for: host)
+                    let read = try? await adapter.logins(for: site)
                     found.logins[id] = read ?? []
                     if read == nil { complete = false }
                 }
@@ -528,8 +528,8 @@ final class ManagerLists {
     }
 
     /// A login saved or changed: read again next time.
-    func dirty(_ host: String) {
-        sites[Vault.registrable(host)] = nil
+    func dirty(_ origin: String) {
+        sites[origin] = nil
     }
 }
 
@@ -548,8 +548,9 @@ extension Browser {
         // new password, an extension's menu) stay the page's.
         let framed = tab.fieldFrame != nil
         let connections = passkeysOnly ? [] : PasswordManagers.Connections.shared.list
-        if !passkeysOnly { lists.look(host) { [weak self, id = tab.id] in self?.refreshField(id) } }
-        let found = lists.logins(Vault.registrable(host))
+        if !passkeysOnly { lists.look(tab.fieldAddress) { [weak self, id = tab.id] in self?.refreshField(id) } }
+        let origin = ManagerVault.origin(tab.fieldAddress)
+        let found = origin.map(lists.logins) ?? [:]
         let typed = tab.fieldQuery.trimmingCharacters(in: .whitespaces).lowercased()
         var managers: [SuggestRows.Manager] = []
         for connection in connections {
@@ -587,7 +588,7 @@ extension Browser {
             here: loginSpace(tab), spaces: loginSpaceNames,
             // Only once the managers have said they have nothing here, so
             // an address doesn't flash before their login comes in.
-            emails: prefs.suggestsEmails && !framed && !passkeysOnly && tab.fieldEmail && !lists.isLooking(Vault.registrable(host)) ? lists.emails() : [],
+            emails: prefs.suggestsEmails && !framed && !passkeysOnly && tab.fieldEmail && !(origin.map(lists.isLooking) ?? false) ? lists.emails() : [],
             typed: tab.fieldQuery,
             // A pending conditional get's passkeys, on a box marked webauthn,
             // and Chrome's footer for another device's.
@@ -646,8 +647,8 @@ extension Browser {
     /// A row taken, by click or Return.
     func chooseRow(_ row: SuggestRow) {
         guard let list = suggesting, let tab = autofillTab(list.tab) else { return }
-        let clear = tab.fieldAddress?.scheme?.lowercased() == "http"
-        guard let host = curtain.host(of: tab.fieldAddress), (clear ? "http://" : "") + host == list.site else { return }
+        guard let address = tab.fieldAddress, let scheme = address.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = address.host()?.lowercased(), (scheme == "http" ? "http://" : "") + host == list.site else { return }
         // In another site's frame only what fills that frame through Yab:
         // its own accounts, the logins it read from a manager, and that
         // frame's own passkeys.

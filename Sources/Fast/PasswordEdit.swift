@@ -15,15 +15,15 @@ extension Browser {
                 guard let self else { done(false); return }
                 self.proveOwner(reason, otherwise: { done(false) }) { done(true) }
             }, write: { host, user, password in
-                Vault.updateLogin(host: entry.host, user: entry.user, newHost: host, newUser: user, password: password)
+                Vault.updateLogin(entry, newHost: host, newUser: user, password: password)
             }, endEditing: { [weak self] in
                 guard let self else { return }
                 (self.fieldHost ?? BrowserWindows.shared.window(for: self))?.makeFirstResponder(nil)
             }, didSave: { [weak self] in
                 guard let self, self.query.place == .passwords else { return }
                 self.query.revealed = nil
-                self.finishEdit(select: "login." + (self.query.edit?.passwordEditor?.model.host ?? entry.host)
-                                + "\u{1}" + (self.query.edit?.passwordEditor?.model.userName ?? entry.user))
+                guard let model = self.query.edit?.passwordEditor?.model, let host = model.host else { return }
+                self.finishEdit(select: "login." + Login.id(host: host, user: model.userName, clear: entry.clear))
             })
             self.beginEdit(.login(editor))
         }
