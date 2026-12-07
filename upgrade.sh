@@ -6,8 +6,7 @@
 #
 #   ./upgrade.sh          build, replace /Applications/yab.app, open it
 #
-# The browser is quit first: one app with its id runs at a time, and the
-# file it runs from is replaced.
+# Quit only after the replacement is on disk and verified.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -24,6 +23,19 @@ if [ -d /Applications/Xcode.app ]; then
   export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 fi
 
+[ "$(uname -m)" = arm64 ] || { echo 'This Chromium install requires Apple silicon' >&2; exit 1; }
+YAB_CEF=0 YAB_SHIPPING_IDENTITY=1 ./build.sh
+stage="$(mktemp -d /Applications/.yab-install.XXXXXX)"
+trap 'rm -rf "$stage"' EXIT
+next="$stage/yab.app"
+ditto "$BUILT" "$next"
+test -x "$next/Contents/MacOS/yab"
+test "$(plutil -extract CFBundleIdentifier raw "$next/Contents/Info.plist")" = "$BUNDLE"
+test -x "$next/Contents/MacOS/YabCore"
+test -f "$next/Contents/Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework"
+codesign --verify --deep --strict "$next"
+codesign --verify --deep --strict -R='anchor apple generic and certificate leaf[subject.OU] = "25UG4QYN9F"' "$next/Contents/Frameworks/YabCore.app"
+
 # Quit the browser this replaces, and let it write what it has.
 if running; then
   # By path: the copy there now may be a build with another id, and it is
@@ -39,14 +51,17 @@ if running; then
   fi
 fi
 
-YAB_SHIPPING_IDENTITY=1 ./build.sh
-
-# The build is whole, and is the app that ships rather than the one beside
-# it, before what is installed is touched.
-test -x "$BUILT/Contents/MacOS/yab"
-test "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$BUILT/Contents/Info.plist")" = "$BUNDLE" \
-  || { echo "$BUILT is not $BUNDLE: nothing installed" >&2; exit 1; }
-rm -rf "$APP"
-ditto "$BUILT" "$APP"
+# The staged app is on the same volume, so an unsuccessful swap leaves the
+# installed app intact. After a successful swap the old copy is in stage.
+if [ -d "$APP" ]; then
+  /usr/bin/python3 - "$next" "$APP" <<'PY'
+import ctypes, os, sys
+swap = ctypes.CDLL(None, use_errno=True).renamex_np
+if swap(os.fsencode(sys.argv[1]), os.fsencode(sys.argv[2]), 2):  # RENAME_SWAP
+    raise OSError(ctypes.get_errno(), 'Could not swap Yab applications')
+PY
+else
+  mv "$next" "$APP"
+fi
 open "$APP"
 echo "installed: $APP"

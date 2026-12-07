@@ -7,6 +7,13 @@ CONTRIBUTING.md covers how to send a change; this file covers how to make one.
 
 - `./build.sh` builds Yab Dev, ad hoc signed, with no update feed, no
   telemetry, no Store and no sync. That is the build to work on.
+- On Apple silicon this fork's normal build embeds the signed Chromium runtime
+  from Yab 0.51.0 (202611200740). Use `./build.sh` with no CEF overrides.
+  Use `./upgrade.sh` to install it with the existing Yab profile, only when
+  replacement is requested. Both commands require the official runtime.
+  The pinned DMG is read from Downloads or downloaded into the build cache;
+  set `YAB_RELEASE_DMG` to use another local copy of that exact image.
+  When updating the pin, verify an actual Chromium page load before installing.
 - `swift test --filter Suite` runs one suite. Run the suites your change
   touches before you send it.
 - `scripts/swift-parse-check` runs from `.githooks/pre-commit`

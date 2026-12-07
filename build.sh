@@ -44,6 +44,9 @@ FARM_RUNTIME="$HOME/.local/state/yab-farm/runtime/farm.py"
 if [ -f "$FARM_RUNTIME" ]; then /usr/bin/python3 "$FARM_RUNTIME" _may_run_here || exit 1; fi
 CONFIG="${1:-release}"
 STEP="${2:-app}"
+if [ "$STEP" = app ] && [ -d /Applications/Xcode.app ]; then
+  export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+fi
 case "$STEP" in prod|dmg|ship) . scripts/release/xcode-env.sh ;; esac
 # A disposable launch preview has its own bundle metadata and never enters
 # the ordinary dev-app cache, whose key is shared with normal builds.
@@ -851,6 +854,11 @@ fi
 # Then the app once more, without --deep, so its seal covers the helper as
 # it is now.
 UPDATER="$APP/Contents/MacOS/YabUpdater"
+embed_release_core() {
+  if [ "$STEP" = app ] && [ "$(uname -m)" = arm64 ]; then
+    bash scripts/cef/package-release-core.sh --embed-pinned "$APP"
+  fi
+}
 if [ "${YAB_CEF:-0}" = 1 ]; then
   case "$ARCH_KEY" in arm64|universal) ;; *) echo 'YAB_CEF=1 requires an arm64 slice' >&2; exit 1 ;; esac
   CEF_DIR="${YAB_CEF_DIR:-$(bash scripts/cef/fetch.sh)}"
@@ -874,6 +882,7 @@ elif [ -n "$IDENTITY" ]; then
     ${SIGN_KEYCHAIN_ARGS[@]+"${SIGN_KEYCHAIN_ARGS[@]}"} --sign "$IDENTITY" "$APP"
   codesign --force --timestamp --options runtime --identifier "$BUNDLE_ID.updater" \
     ${SIGN_KEYCHAIN_ARGS[@]+"${SIGN_KEYCHAIN_ARGS[@]}"} --sign "$IDENTITY" "$UPDATER"
+  embed_release_core
   codesign --force --timestamp --options runtime \
     --entitlements "$ENTITLEMENTS" \
     ${SIGN_KEYCHAIN_ARGS[@]+"${SIGN_KEYCHAIN_ARGS[@]}"} --sign "$IDENTITY" "$APP"
@@ -881,6 +890,7 @@ elif [ -n "$IDENTITY" ]; then
 else
   codesign --force --deep --sign - "$APP"
   codesign --force --identifier "$BUNDLE_ID.updater" --sign - "$UPDATER"
+  embed_release_core
   codesign --force --sign - "$APP"
   [ "$STEP" != "app" ] && echo "no Developer ID certificate found, the DMG will only open on this Mac" >&2
 fi
