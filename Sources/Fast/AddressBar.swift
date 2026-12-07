@@ -864,7 +864,7 @@ private struct Hatch: Shape {
 /// The pinned extensions in the band, the plate's doors (PlatePin) at the
 /// band's size. A pin's popup up keeps them under the pointer in a half
 /// behind, as the plate keeps its own: the popup hangs from the pin.
-private struct BandPins: View {
+struct BandPins: View {
     let quiet: Bool
     @ObservedObject var tab: Tab
     /// The window's sign-in's extensions (ExtensionSignIns).

@@ -547,6 +547,9 @@ struct TabBar: View {
 
                     // Downloads and updates stay at the trailing end; navigation
                     // is beside the lights, or in the visible address bar.
+                    // With no band at all, the band's own far end comes up
+                    // here too: capture, the site's controls, Split View, the
+                    // pinned extensions.
                     if !browser.bandDoors {
                         // The sliders aren't here: ⌘E's panel hangs from
                         // the open tab's mark, the page it is about.
@@ -555,8 +558,7 @@ struct TabBar: View {
                             if browser.shareSpot == .strip {
                                 ShareChip(browser: browser, tab: browser.active)
                             }
-                            UpdateButton(browser: browser, place: .strip)
-                            HoardSlot(hoard: browser.hoard, place: .strip)
+                            StripEndDoors(browser: browser)
                         }
                         .background {
                             GeometryReader { box in
@@ -2386,6 +2388,50 @@ enum StripItem: Identifiable {
 extension EnvironmentValues {
     /// The room along the top the tabs drawn here stand in, if any.
     @Entry var stripRoom: KeySky.Anchor? = nil
+}
+
+/// The band's far end in the row of tabs, while the top bar has no address
+/// bar at all: capture, the site's controls, Split View and the pinned
+/// extensions, where the band keeps them, beside the updates and the
+/// downloads that always stand at the row's end.
+private struct StripEndDoors: View {
+    @ObservedObject var browser: Browser
+
+    var body: some View {
+        HStack(spacing: Metrics.tabGap) {
+            if browser.shareSpot == .strip {
+                ShareChip(browser: browser, tab: browser.active)
+            }
+            if let tab = site { capture(tab) }
+            UpdateButton(browser: browser, place: .strip)
+            HoardSlot(hoard: browser.hoard, place: .strip)
+            if let tab = site {
+                BandPins(quiet: false, tab: tab)
+                SiteControlsDoor(browser: browser, tab: tab, side: Door.side, glyph: 11.5)
+                if browser.canHost(tab) { split(tab) }
+            }
+        }
+    }
+
+    /// The page the doors are about: one with a site to control.
+    private var site: Tab? {
+        guard let tab = browser.active, !tab.isBlank, !browser.inMail else { return nil }
+        return tab
+    }
+
+    private func capture(_ tab: Tab) -> some View {
+        Door(icon: "camera", help: "Capture", shortcut: "Capture…") {
+            browser.focus(tab)
+            browser.capture.start()
+        }
+    }
+
+    private func split(_ tab: Tab) -> some View {
+        Door(icon: "split.view", help: "Split View", shortcut: "Split View") {
+            browser.focus(tab)
+            browser.splitView()
+        }
+    }
 }
 
 private struct TabPill: View, Equatable {
