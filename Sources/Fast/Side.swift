@@ -3835,17 +3835,6 @@ struct SideRow: View {
                                 .frame(width: SideBar.mark, height: SideBar.mark)
                             }
                         }
-                        // A kept row keeps its ground whether or not its page
-                        // is open: a dot under the mark says that it is, as
-                        // the row across the top does.
-                        .overlay(alignment: .bottom) {
-                            if tab.kept, !tab.asleep, !live {
-                                Circle().fill(Color(nsColor: .systemGreen))
-                                    .frame(width: 5, height: 5)
-                                    .offset(y: 3)
-                                    .allowsHitTesting(false)
-                            }
-                        }
                     } else if tab.offer?.parked == true || (tab.asks.first?.parked == true && !tab.wantsScreen) || tab.handoff != nil || tab.camera != .none || tab.microphone != .none {
                         keyed { EmptyView() }
                     } else {

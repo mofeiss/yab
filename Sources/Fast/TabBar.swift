@@ -2699,20 +2699,6 @@ private struct TabPill: View, Equatable {
                 }
             }
             .frame(width: 16, height: 16)
-            // A page open here and not the one in front: a dot under its
-            // mark, as a space's capsule says it has tabs open.
-            .overlay(alignment: .bottom) {
-                // A kept tab always has its ground, so the dot is how it says
-                // its page is open; inside a folder the same dot says it too.
-                if (nested || tab.kept), !tab.asleep, !live {
-                    Circle().fill(Color(nsColor: .systemGreen))
-                        .frame(width: 5, height: 5)
-                        // Inside a folder the capsule is the folder's own
-                        // height, so its dot sits higher than a kept tab's.
-                        .offset(y: nested ? 9 : 12.5)
-                        .allowsHitTesting(false)
-                }
-            }
             .padding(.vertical, Density.current.tabPad)
             .frame(width: span)
             // Down to its mark: the panel hangs from the tab itself.
@@ -2839,12 +2825,14 @@ private struct TabPill: View, Equatable {
     @ViewBuilder
     private var ground: some View {
         if nested {
-            // Inside a folder's wash only the tab in front has a ground, a
-            // shade of ink rather than a second wash: the others are their
-            // marks alone, as a folder's contents.
-            if live || hovering {
-                RoundedRectangle(cornerRadius: plateCorner, style: .continuous)
-                    .fill(Palette.ink.opacity(live ? 0.12 : 0.07))
+            // A folder's tab has a ground of its own once its page is open,
+            // and a brighter one while it is the tab in front: the folder's
+            // wash stays the same shade, so the two never read as one.
+            if live {
+                SelectionPlate(corner: plateCorner, state: .selected, prefs: browser.prefs, strip: true)
+            } else if !tab.asleep || hovering {
+                SelectionPlate(corner: plateCorner, state: hovering ? .hover : .picked,
+                               prefs: browser.prefs, strip: true)
             }
         } else if let joint, !pinned {
             JointGround(joint: joint, lit: live || paired, hovering: hovering, reading: live && paired && !editing ? tab.reading : 0, gap: Metrics.tabGap, across: true, front: paired, prefs: browser.prefs)
@@ -2878,8 +2866,16 @@ private struct TabPill: View, Equatable {
         } else if pinned {
             // A letter with nothing behind it reads as debris. A pinned tab
             // keeps a faint ground of its own so the block of them reads as
-            // one thing; under the pointer it comes a step up.
-            SelectionPlate(corner: plateCorner, state: .resting(hovering: hovering))
+            // one thing; under the pointer it comes a step up, and the one in
+            // front is the brightest of them.
+            SelectionPlate(corner: plateCorner,
+                           state: live ? .selected : !tab.asleep ? .picked : .resting(hovering: hovering))
+        } else if tab.kept, !tab.asleep {
+            // A kept tab says its page is open with the same ground the tab
+            // in front wears, a shade less bright; under the pointer, its
+            // hover.
+            SelectionPlate(corner: plateCorner, state: hovering ? .hover : .picked,
+                           prefs: browser.prefs, strip: true)
         } else if hovering {
             SelectionPlate(corner: plateCorner, state: .hover)
         }
