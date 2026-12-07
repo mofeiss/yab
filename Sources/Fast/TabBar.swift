@@ -172,7 +172,7 @@ struct TabBar: View {
     /// The capsule's width is the space on screen's, and the row moves on
     /// with it, on its curve (LeadSlide). Ahead of the capsule, the pins
     /// every space shares.
-    private var lead: CGFloat { corner + (browser.spacesShown ? aheadWidth + capsuleWidth + CapsulePlan.stripAfter : 0) }
+    private var lead: CGFloat { corner + (browser.spacesShown ? aheadWidth + capsuleWidth + Self.capsuleGap : 0) }
     /// The space on screen's, in the switch's own pass: the capsule's plate
     /// and the tabs after it are laid out for it at once and drawn there on
     /// the turn's spring (CapsulePlate, LeadSlide). Laid a frame behind, as
@@ -315,6 +315,7 @@ struct TabBar: View {
                             // (FolderPillPlace).
                             // The pins every space shares stand ahead of the
                             // capsule, not in the run.
+                            let closing = closingTabs
                             let pills = ForEach(Array(browser.tabs.enumerated()).dropFirst(ahead.count), id: \.element.id) { index, tab in
                                     let held = dragging == tab.id
                                     let alongside = dragging.map { carried(tab, by: $0) } ?? false
@@ -333,8 +334,7 @@ struct TabBar: View {
                                     // The last tab its folder shows: the
                                     // capsule closes after it with the air
                                     // the folder's own pill has on the left.
-                                    let closesCapsule = place.flatMap { folders.folder($0.folder) }
-                                        .map { closesFolder($0, tab) } ?? false
+                                    let closesCapsule = closing.contains(tab.id)
                                     if tab.id == firstToday {
                                         emptyPills(widths: widths, moving: moving)
                                         let going = dragging != nil && moving[Folders.line] == nil
@@ -424,7 +424,8 @@ struct TabBar: View {
                                         }
                                     }
                                     .modifier(FolderPillPlace(place: place,
-                                                              gap: Metrics.tabGap + (closesCapsule ? Self.capsuleEnd : 0)))
+                                                              gap: closesCapsule && (place?.more ?? 0) == 0 ? Self.capsuleEnd + Self.capsuleGap
+                                                                                 : Metrics.tabGap))
                                     .shadow(color: .black.opacity(lift ? 0.14 : 0), radius: lift ? 12 : 0, y: lift ? 4 : 0) // design: the held tab's lift, as it was, moved outside the folder's clip
                                     // The held tab under the pointer; the others
                                     // where they will be once it is let go.
@@ -453,7 +454,7 @@ struct TabBar: View {
                                     // and says how many more wait (Folders.atOnce).
                                     if let place, place.more > 0 {
                                         FolderMore(folder: place.folder, count: place.more, width: StripWidths.moreWidth)
-                                            .padding(.trailing, Metrics.tabGap)
+                                            .padding(.trailing, closesCapsule ? Self.capsuleEnd + Self.capsuleGap : Metrics.tabGap)
                                             .offset(x: shift(tab, now: now, then: then))
                                     }
                                     if tab.id == emptiesLast {
@@ -709,16 +710,26 @@ struct TabBar: View {
         }
     }
 
-    /// The air an open folder's capsule leaves after its last tab: the
-    /// folder's own pill has 11 on its left, and the row's own gap is the
-    /// rest of it.
-    private static let capsuleEnd: CGFloat = 9
+    /// The air an open folder's capsule leaves inside, after its last tab:
+    /// the folder's own pill has 11 on its left, so the wash ends 11 past
+    /// the last mark too.
+    private static let capsuleEnd: CGFloat = 11
+    /// What parts one folder's capsule from the next: half the stroke's own
+    /// 12, which the space's edge has on either side of its line.
+    private static let capsuleGap: CGFloat = 6
 
-    /// The last tab an open folder shows: the one the capsule closes after.
-    private func closesFolder(_ folder: Folders.Folder, _ tab: Tab) -> Bool {
-        guard folders.isOpen(folder.id) else { return false }
-        if (folders.place(of: tab)?.more ?? 0) > 0 { return true }
-        return folder.members.last == tab.id
+    /// The last tab each open folder shows: the one its capsule closes
+    /// after, with the air inside and the gap to the next folder outside.
+    private var closingTabs: Set<Tab.ID> {
+        var out: Set<Tab.ID> = []
+        for folder in folders.folders {
+            let shown = folder.members.filter { id in
+                guard let tab = browser.tabs.first(where: { $0.id == id }) else { return false }
+                return folders.place(of: tab)?.shown == true
+            }
+            if let last = shown.last { out.insert(last) }
+        }
+        return out
     }
 
     /// A folder's pill, shut as well as open: as wide as its name.
@@ -871,7 +882,7 @@ struct TabBar: View {
         ZStack(alignment: .leading) {
             ForEach(washes) { wash in
                 RoundedRectangle(cornerRadius: wash.radius, style: .continuous)
-                    .fill(Palette.wash(on: tone))
+                    .fill(Palette.ink.opacity(0.08))
                     .frame(width: wash.end - wash.start, height: wash.height)
                     .offset(x: wash.start)
                     .transition(.opacity)
@@ -1041,6 +1052,8 @@ struct TabBar: View {
                 x += StripWidths.pillWidth(nest.name) + Metrics.tabGap
             }
         }
+        // The last tab of each open folder: its capsule closes after it.
+        let closing = closingTabs
         for tab in order {
             if away.contains(tab.id) { continue }
             let moved = tab.id == guised || group.contains(tab.id)
@@ -1079,13 +1092,11 @@ struct TabBar: View {
             let folderTab = place != nil && !pinned
             let width = pinned ? Metrics.pinWidth
                 : widths.map { StripItem.width(tab, folder: folderTab, active: tab.id == browser.activeID, widths: $0) } ?? each
-            x += width + Metrics.tabGap
-            if let folder = folders.place(of: tab).flatMap({ folders.folder($0.folder) }), closesFolder(folder, tab) {
-                x += Self.capsuleEnd
-            }
+            x += width
             if tab.id != out, let place = folders.place(of: tab), place.more > 0 {
-                x += StripWidths.moreWidth + Metrics.tabGap
+                x += Metrics.tabGap + StripWidths.moreWidth
             }
+            x += closing.contains(tab.id) ? Self.capsuleEnd + Self.capsuleGap : Metrics.tabGap
         }
         if kept, !lined { empties() }
         return (tabs, made)
@@ -2227,7 +2238,7 @@ private struct StripComing: View {
             ZStack(alignment: .leading) {
                 ForEach(NestedWash.lay(spans, parent: comingParents(items))) { wash in
                     RoundedRectangle(cornerRadius: wash.radius, style: .continuous)
-                        .fill(Palette.wash(on: tone))
+                        .fill(Palette.ink.opacity(0.08))
                         .frame(width: wash.end - wash.start, height: wash.height)
                         .offset(x: wash.start)
                 }
@@ -2831,8 +2842,12 @@ private struct TabPill: View, Equatable {
             if live {
                 SelectionPlate(corner: plateCorner, state: .selected, prefs: browser.prefs, strip: true)
             } else if !tab.asleep || hovering {
+                // A step up from the capsule, so the three read apart as
+                // three: the folder's own ground, a tab open in it, and the
+                // tab in front, which is white.
                 SelectionPlate(corner: plateCorner, state: hovering ? .hover : .picked,
                                prefs: browser.prefs, strip: true)
+                .opacity(hovering ? 1 : 0.65)
             }
         } else if let joint, !pinned {
             JointGround(joint: joint, lit: live || paired, hovering: hovering, reading: live && paired && !editing ? tab.reading : 0, gap: Metrics.tabGap, across: true, front: paired, prefs: browser.prefs)
@@ -2869,7 +2884,8 @@ private struct TabPill: View, Equatable {
             // one thing; under the pointer it comes a step up, and the one in
             // front is the brightest of them.
             SelectionPlate(corner: plateCorner,
-                           state: live ? .selected : !tab.asleep ? .picked : .resting(hovering: hovering))
+                           state: !tab.asleep ? .picked : .resting(hovering: hovering))
+                .opacity(hovering ? 1 : 0.65)
         } else if tab.kept, !tab.asleep {
             // A kept tab says its page is open with the same ground the tab
             // in front wears, a shade less bright; under the pointer, its
