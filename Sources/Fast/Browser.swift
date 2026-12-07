@@ -2332,9 +2332,8 @@ final class Browser: NSObject, ObservableObject, Relaying {
         // already says where you are (MailPage). A page opened from a
         // letter keeps it.
         if active.showsMail { return false }
-        // A page in Developer Mode always has it: its whole address and
-        // what it has logged are said there (DevMode.swift).
-        return prefs.addressBar || active.isDev
+        // Developer Mode keeps its band in the sidebar layout.
+        return prefs.addressBar || (prefs.sidebar && active.isDev)
     }
 
     /// `barShown` for a space not on screen, from its own tab in front:
@@ -2344,7 +2343,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
         guard let row, let id = row.active else { return false }
         if row.pairs.contains(where: { $0.first == id || $0.second == id }) { return true }
         guard let front = (row.tabs + travelling).first(where: { $0.id == id }), !front.isBlank, !front.showsMail else { return false }
-        return prefs.addressBar || front.isDev
+        return prefs.addressBar || (prefs.sidebar && front.isDev)
     }
 
     /// The band has the doors of the row's far end or the column's foot,

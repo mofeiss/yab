@@ -2465,6 +2465,12 @@ private struct StripEndDoors: View {
                 // The pinned extensions part the updates from the site's own
                 // doors, the camera among them: the row's end is one group.
                 BandPins(quiet: false, tab: tab)
+                if tab.isDev {
+                    DevBandDoors(browser: browser, tab: tab, log: tab.devLog.counts)
+                    Door(icon: "link", help: "Copy URL", shortcut: "Copy URL") {
+                        browser.focus(tab); browser.copyAddress(door: true)
+                    }
+                }
                 capture(tab)
                 SiteControlsDoor(browser: browser, tab: tab, side: Door.side, glyph: 11, stroke: nil)
                 if browser.canHost(tab) { split(tab) }

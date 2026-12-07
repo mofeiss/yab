@@ -59,6 +59,16 @@ struct DevModeTests {
         #expect(!Command.devModeOff.available(in: browser))
         Command.devModeOn.run(in: browser)
         #expect(tab.isDev)
+        let sidebar = browser.prefs.sidebar, addressBar = browser.prefs.addressBar
+        defer { browser.prefs.sidebar = sidebar; browser.prefs.addressBar = addressBar }
+        browser.prefs.addressBar = false
+        browser.prefs.sidebar = false
+        #expect(!browser.barShown)
+        browser.prefs.sidebar = true
+        #expect(browser.barShown)
+        browser.prefs.sidebar = false
+        browser.prefs.addressBar = true
+        #expect(browser.barShown)
         #expect(!Command.devModeOn.available(in: browser))
         #expect(Command.devModeOff.available(in: browser))
         tab.restore(url: URL(string: "https://\(host)/second")!, title: "Same site")
