@@ -2410,6 +2410,11 @@ private struct StripEndDoors: View {
                 SiteControlsDoor(browser: browser, tab: tab, side: Door.side, glyph: 11.5)
                 if browser.canHost(tab) { split(tab) }
             }
+            if let tab = browser.active {
+                Door(icon: "xmark", help: "Close Tab", shortcut: "Close Tab") {
+                    browser.shut(tab)
+                }
+            }
         }
     }
 
