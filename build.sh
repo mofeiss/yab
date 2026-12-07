@@ -129,11 +129,8 @@ if [ -z "${YAB_BUILD_LOCK_HELD:-}" ]; then
   # no compiler, so not the Mac-wide lock either, only this checkout's
   # build/.app.lock against another build writing the same build folder.
   # YAB_APP_CACHE=0 always compiles.
-  # The id is part of the key: a build beside the app that ships and one
-  # under its id are different apps from the same sources.
   if [ "$STEP" = "app" ] && [ "${YAB_APP_CACHE:-}" != 0 ] \
-    && APP_HIT="$(python3 scripts/runs/build_cache.py app-key \
-         "$CONFIG$([ "${YAB_SHIPPING_IDENTITY:-}" = 1 ] && echo " shipping")" "$ARCH_KEY" 2>/dev/null)" \
+    && APP_HIT="$(python3 scripts/runs/build_cache.py app-key "$CONFIG" "$ARCH_KEY" 2>/dev/null)" \
     && python3 scripts/runs/build_cache.py app-valid "$APP_HIT"; then
     exec lockf -k build/.app.lock env YAB_BUILD_LOCK_HELD=app-cache YAB_APP_HIT="$APP_HIT" bash "$0" "$@"
   fi
@@ -238,6 +235,16 @@ if [ -n "${YAB_APP_HIT:-}" ]; then
   fi
   # A dSYM left by an earlier compile here would describe another binary.
   rm -rf "$APP.dSYM"
+  # The cached app is the same binary and resources under any id: the three
+  # keys that name the app, and the updater's label, are what make it the
+  # one that ships or the one beside it.
+  /usr/libexec/PlistBuddy -c "Set :CFBundleName $USER_DISPLAY_NAME" \
+    -c "Set :CFBundleDisplayName $USER_DISPLAY_NAME" \
+    -c "Set :CFBundleIdentifier $BUNDLE_ID" "$APP/Contents/Info.plist" >/dev/null
+  sed -i '' \
+    -e "s|<key>Label</key><string>[^<]*</string>|<key>Label</key><string>$BUNDLE_ID.updater</string>|" \
+    -e "s|<key>AssociatedBundleIdentifiers</key><array><string>[^<]*</string></array>|<key>AssociatedBundleIdentifiers</key><array><string>$BUNDLE_ID</string></array>|" \
+    "$APP/Contents/Library/LaunchAgents/YabUpdater.plist"
   echo "app cache: reused the app built from these inputs (${YAB_APP_HIT:0:12})"
 else
 APP_KEY=""
