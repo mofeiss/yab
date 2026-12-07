@@ -381,15 +381,10 @@ struct AppearancePage: View {
     /// with one or none, the window's, set here.
     private var spaced: Bool { prefs.usesSpaces && browser.spaces.count > 1 }
 
-    /// The address bar and how much of the address it gives, as one menu.
+    /// The address bar and how much of the address it gives, as one menu:
+    /// the layout in use has its own answer (Preferences.addressShow).
     private var addressShow: Binding<AddressShow> {
-        Binding(
-            get: { !prefs.addressBar ? .hidden : prefs.fullURL ? .full : .site },
-            set: { show in
-                prefs.addressBar = show != .hidden
-                if show != .hidden { prefs.fullURL = show == .full }
-            }
-        )
+        Binding(get: { prefs.addressShow }, set: { prefs.addressShow = $0 })
     }
 }
 

@@ -364,7 +364,15 @@ final class Preferences: ObservableObject, Relaying {
         willSet { relay.send(\.sidebar, newValue) }
         didSet {
             store.set(sidebar, forKey: "sidebar")
-            if sidebar != oldValue { told(\.sidebar) }
+            if sidebar != oldValue {
+                told(\.sidebar)
+                // Each layout keeps its own address bar (Appearance's Address
+                // bar): the one just left is written down, the one arriving
+                // is put back, so a column showing Site and tabs across the
+                // top hiding it both stay as they were left.
+                if oldValue { columnShow = addressShow } else { stripShow = addressShow }
+                addressShow = sidebar ? columnShow : stripShow
+            }
         }
     }
     /// The column put away into the left edge, the page taking the window.
@@ -485,11 +493,39 @@ final class Preferences: ObservableObject, Relaying {
     /// doors beside it. Off unless asked for: there is no toolbar otherwise.
     var addressBar: Bool {
         willSet { relay.send(\.addressBar, newValue) }
-        didSet { store.set(addressBar, forKey: "addressbar") }
+        didSet {
+            store.set(addressBar, forKey: "addressbar")
+            rememberShow()
+        }
     }
     var fullURL: Bool {
         willSet { relay.send(\.fullURL, newValue) }
-        didSet { store.set(fullURL, forKey: "addressbar.full-url") }
+        didSet {
+            store.set(fullURL, forKey: "addressbar.full-url")
+            rememberShow()
+        }
+    }
+    /// What the address bar shows: Hidden, Site or Full URL.
+    var addressShow: AddressShow {
+        get { !addressBar ? .hidden : fullURL ? .full : .site }
+        set {
+            addressBar = newValue != .hidden
+            if newValue != .hidden { fullURL = newValue == .full }
+        }
+    }
+    /// The answer each layout keeps, so switching the sidebar off brings
+    /// back the strip's and not the column's.
+    private var columnShow: AddressShow {
+        get { AddressShow(rawValue: store.string(forKey: "addressbar.column") ?? "") ?? addressShow }
+        set { store.set(newValue.rawValue, forKey: "addressbar.column") }
+    }
+    private var stripShow: AddressShow {
+        get { AddressShow(rawValue: store.string(forKey: "addressbar.strip") ?? "") ?? addressShow }
+        set { store.set(newValue.rawValue, forKey: "addressbar.strip") }
+    }
+    /// The one in use is the one written down, whichever way it changed.
+    private func rememberShow() {
+        if sidebar { columnShow = addressShow } else { stripShow = addressShow }
     }
     /// A peek's own address along the top of its page (PeekBand), the
     /// band's site as the address bar writes it. Off unless asked for, as
@@ -1137,8 +1173,9 @@ final class Preferences: ObservableObject, Relaying {
             ?? NSColor(hex: "E3E3E5")!
         grain = store.object(forKey: "backdrop.grain.amount") as? Double
             ?? ((store.object(forKey: "backdrop.grain") as? Bool ?? true) ? Grain.standard : 0)
-        sidebar = store.object(forKey: "sidebar") as? Bool
+        let sideByStore = store.object(forKey: "sidebar") as? Bool
             ?? (store.string(forKey: "manner") == "side")
+        sidebar = sideByStore
         sideShut = store.bool(forKey: "sidebar.shut")
         sidebarButton = store.object(forKey: "sidebar.button") as? Bool ?? true
         stripShut = store.bool(forKey: "strip.shut")
@@ -1149,6 +1186,11 @@ final class Preferences: ObservableObject, Relaying {
         addressBar = store.bool(forKey: "addressbar")
         peekAddress = store.bool(forKey: "peek.address")
         fullURL = store.bool(forKey: "addressbar.full-url")
+        // This layout's own answer, when it has one.
+        if let show = AddressShow(rawValue: store.string(forKey: sideByStore ? "addressbar.column" : "addressbar.strip") ?? "") {
+            addressBar = show != .hidden
+            fullURL = show == .full
+        }
         pageZoom = PageAppearance.defaultZoom(in: store)
         pageFonts = PageFonts.read(in: store)
         darkPages = DarkMode.read(in: store)

@@ -3011,7 +3011,7 @@ struct WindowMenu: View {
 
 /// What the address bar shows, or that there is none: the bar and how much
 /// of the address it gives, as one choice.
-enum AddressShow: Hashable {
+enum AddressShow: String, Hashable {
     case hidden, site, full
 }
 
