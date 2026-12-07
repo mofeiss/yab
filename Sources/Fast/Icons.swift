@@ -1467,6 +1467,9 @@ struct Mark: View {
     /// Its corner: a fifth of its side, or concentric with what it stands
     /// in (a tab across the top's, less the inset all round).
     var corner: CGFloat? = nil
+    /// What stands in the square when the page gave no icon, instead of the
+    /// letter: a page with no icon of its own is a site, its globe.
+    var fallback: String? = nil
     @Environment(\.tone) private var tone
 
     var body: some View {
@@ -1479,6 +1482,14 @@ struct Mark: View {
                     .interpolation(.high)
                     .frame(width: size, height: size)
                     .clipShape(RoundedRectangle(cornerRadius: corner ?? size * 0.22, style: .continuous))
+            } else if let fallback {
+                Symbol(fallback, size: size * 0.68)
+                    .foregroundStyle(Palette.muted(on: tone))
+                    .frame(width: size, height: size)
+                    .background(
+                        RoundedRectangle(cornerRadius: corner ?? size * 0.22, style: .continuous)
+                            .fill(Palette.ink.opacity(0.06))
+                    )
             } else {
                 Text(letter)
                     .font(.system(size: size * 0.56, weight: .medium))

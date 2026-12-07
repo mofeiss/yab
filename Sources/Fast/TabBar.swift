@@ -2598,7 +2598,8 @@ private struct TabPill: View, Equatable {
                         Ring()
                     } else {
                         PinNumber(browser: browser, tab: tab, size: 12, tint: color) {
-                            Mark(icon: (glyph == .icons || tab.customMark != nil) ? tab.displayIcon : nil, letter: tab.monogram, size: 15, dim: tab.asleep)
+                            Mark(icon: (glyph == .icons || tab.customMark != nil) ? tab.displayIcon : nil, letter: tab.monogram, size: 15, dim: tab.asleep,
+                                 fallback: glyph == .icons ? "globe" : nil)
                         }
                     }
                 }
@@ -2633,7 +2634,8 @@ private struct TabPill: View, Equatable {
                         } else {
                             // Its number while ⌘ is held, as a pin's (KeyNumbers).
                             PinNumber(browser: browser, tab: tab, size: Self.markSide * 12 / 16, tint: color) {
-                                Mark(icon: tab.displayIcon, letter: tab.monogram, size: Self.markSide, corner: Self.markCorner)
+                                Mark(icon: tab.displayIcon, letter: tab.monogram, size: Self.markSide, corner: Self.markCorner,
+                                     fallback: "globe")
                             }
                             .frame(width: Self.markSide, height: Self.markSide)
                         }
