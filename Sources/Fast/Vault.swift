@@ -338,12 +338,10 @@ enum Vault {
     typealias SecretRead = (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus
 
     /// Only the login explicitly chosen in the Passwords window may ask for keychain access.
-    static func passwordForFill(host: String, user: String, read: SecretRead = Keychain.copyMatching,
-                                ask: SecretRead = Keychain.copyMatchingAsking) throws -> String {
+    static func passwordForFill(host: String, user: String, read: SecretRead = Keychain.copyMatchingAsking) throws -> String {
         let query = secretQuery(host: host, user: user)
         var out: CFTypeRef?
-        var status = read(query, &out)
-        if status == errSecInteractionNotAllowed { status = ask(query, &out) }
+        let status = read(query, &out)
         guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
         guard let data = out as? Data, let password = String(data: data, encoding: .utf8), !password.isEmpty else {
             throw NSError(domain: NSOSStatusErrorDomain, code: Int(errSecDecode))
