@@ -72,6 +72,20 @@ final class FullscreenToolbarView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        // AppKit has left full screen, whatever the browser's own flag still
+        // says: the strip comes back out of the title bar's accessory at
+        // once, or the window keeps its height and the row sits a title
+        // bar's drop below the top of the window.
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didExitFullScreenNotification, object: nil)
+        if let window {
+            NotificationCenter.default.addObserver(self, selector: #selector(leftFullScreen),
+                                                   name: NSWindow.didExitFullScreenNotification, object: window)
+        }
+        attach()
+    }
+
+    @objc private func leftFullScreen() {
+        fullScreen = false
         attach()
     }
 
