@@ -80,10 +80,9 @@ struct StripComingTests {
         first.agent = "strip-run"
         second.agent = "strip-run"
         let items = StripItem.items([mine, first, second], active: mine.id)
-        let widths = StripItem.widths(items, active: mine.id, open: [], room: 2000, icons: true)
+        let widths = StripItem.widths(items, active: mine.id, open: [], room: 2000)
         // A tab and a shut folder's pill are each their name's width.
-        let tab = min(widths.activeOuter, StripWidths.titleWidth(mine.rowLabel,
-                                                                mark: mine.saysMark(icons: true)))
+        let tab = min(widths.activeOuter, StripWidths.titleWidth(mine.rowLabel))
         let folder = StripWidths.pillWidth(Folders.title("strip-run"))
         #expect(abs(widths.content - (tab + folder + Metrics.tabGap)) < 0.5)
     }
@@ -93,9 +92,8 @@ struct StripComingTests {
         for tab in tabs { tab.agent = "strip-many" }
         let items = StripItem.items(tabs, active: nil, open: ["strip-many"])
         #expect(Self.ids(items) == ["strip-many"] + tabs.prefix(4).map(\.id.uuidString) + ["more strip-many"])
-        let widths = StripItem.widths(items, active: nil, open: ["strip-many"], room: 4000, icons: true)
-        let shown = min(widths.inner, StripWidths.titleWidth(tabs[0].rowLabel,
-                                                            mark: tabs[0].saysMark(icons: true)))
+        let widths = StripItem.widths(items, active: nil, open: ["strip-many"], room: 4000)
+        let shown = min(widths.inner, StripWidths.titleWidth(tabs[0].rowLabel))
         let expected = StripWidths.pillWidth(Folders.title("strip-many")) + 4 * shown + StripWidths.moreWidth + 5 * Metrics.tabGap
         #expect(abs(widths.content - expected) < 0.5)
     }

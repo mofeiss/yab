@@ -28,13 +28,12 @@ struct StripWidths: Equatable {
 
     /// A tab's pill, as wide as its title: the mark's inset, the mark, the
     /// gap, the name, the end's inset and the cross's slot, so a name never
-    /// runs under the cross. A page with no icon has no mark to make room
-    /// for, and its title starts at the pill's own 11. Never wider than a
-    /// tab, nor under the width at which a tab keeps its name.
-    static func titleWidth(_ title: String, mark: Bool = true) -> CGFloat {
+    /// runs under the cross. Never wider than a tab, nor under the width at
+    /// which a tab keeps its name.
+    static func titleWidth(_ title: String) -> CGFloat {
         let font = NSFont.systemFont(ofSize: 12.5)
         let text = (title as NSString).size(withAttributes: [.font: font]).width
-        return min(Metrics.tabWidth, max(Metrics.tabTitled, ceil((mark ? 59 : 39) + text)))
+        return min(Metrics.tabWidth, max(Metrics.tabTitled, ceil(59 + text)))
     }
 
     static func solve(room: CGFloat, outer: Int, inner: Int, fixed: CGFloat,
