@@ -168,14 +168,6 @@ struct AddressBar: View {
                         .opacity(quiet ? 0 : 1)
                         .allowsHitTesting(!quiet)
                 }
-                // Capture part of the page (Capture.swift): a half's own,
-                // that half brought to the front first.
-                if !tab.isBlank {
-                    Door(icon: "camera", help: "Capture", shortcut: "Capture…") { browser.focus(tab); browser.capture.start() }
-                        .bandControl()
-                        .opacity(quiet ? 0 : 1)
-                        .allowsHitTesting(!quiet)
-                }
                 if takes, strip {
                     if doors { UpdateButton(browser: browser, place: .strip).bandControl() }
                     // Under the pointer in the half behind, as the camera
@@ -194,6 +186,13 @@ struct AddressBar: View {
                         BandPins(quiet: quiet, tab: tab)
                             .bandControl()
                     }
+                    // Capture part of the page (Capture.swift): a half's own,
+                    // that half brought to the front first. With the site's
+                    // own doors, not the pinned extensions' side of them.
+                    Door(icon: "camera", help: "Capture", shortcut: "Capture…") { browser.focus(tab); browser.capture.start() }
+                        .bandControl()
+                        .opacity(quiet ? 0 : 1)
+                        .allowsHitTesting(!quiet)
                     WindowChip(browser: browser, tab: tab)
                         .bandControl()
                     SiteControlsDoor(browser: browser, tab: tab, side: Door.Size.band.side, glyph: Door.Size.band.glyph)
@@ -205,6 +204,12 @@ struct AddressBar: View {
                 // in a half that place is the half's way out below.
                 if leave == nil, !half, !browser.inMail, !tab.isBlank, browser.canHost(tab) {
                     Door(icon: "split.view", help: "Split View", shortcut: "Split View") { browser.focus(tab); browser.splitView() }
+                        .bandControl()
+                }
+                // The page's own last door, as the row's: closing it here is
+                // ⌘W's other door, at the end the tools are.
+                if leave == nil, !half, !browser.inMail, !tab.isBlank {
+                    Door(icon: "xmark", help: "Close Tab", shortcut: "Close Tab") { browser.focus(tab); browser.shut(tab) }
                         .bandControl()
                 }
                 if let leave {
