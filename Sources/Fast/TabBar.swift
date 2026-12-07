@@ -707,7 +707,8 @@ struct TabBar: View {
     }
 
     private func tabWidth(_ tab: Tab, place: Folders.Place?, widths: StripWidths) -> CGFloat {
-        StripItem.width(tab, folder: place != nil, active: tab.id == browser.activeID, widths: widths)
+        StripItem.width(tab, folder: place != nil, active: tab.id == browser.activeID, widths: widths,
+                        icons: browser.prefs.glyph == .icons)
     }
 
     // MARK: - the pins ahead of the capsule
@@ -1056,7 +1057,8 @@ struct TabBar: View {
             tabs[tab.id] = x
             let folderTab = place != nil && !pinned
             let width = pinned ? Metrics.pinWidth
-                : widths.map { StripItem.width(tab, folder: folderTab, active: tab.id == browser.activeID, widths: $0) } ?? each
+                : widths.map { StripItem.width(tab, folder: folderTab, active: tab.id == browser.activeID, widths: $0,
+                                                   icons: browser.prefs.glyph == .icons) } ?? each
             x += width + Metrics.tabGap
             if tab.id != out, let place = folders.place(of: tab), place.more > 0 {
                 x += StripWidths.moreWidth + Metrics.tabGap
@@ -1696,7 +1698,7 @@ struct TabBar: View {
     }
 
     private func widths(for items: [StripItem], active: Tab.ID?, room: CGFloat) -> StripWidths {
-        StripItem.widths(items, active: active, open: folders.open, room: room)
+        StripItem.widths(items, active: active, open: folders.open, room: room, icons: browser.prefs.glyph == .icons)
     }
 }
 
@@ -2083,7 +2085,8 @@ private struct StripComing: View {
             return StripWidths.pillWidth(StripItem.name(folder))
         case .more: return StripWidths.moreWidth
         case .tab(let tab, let folder):
-            return StripItem.width(tab, folder: folder != nil, active: tab.id == active, widths: widths)
+            return StripItem.width(tab, folder: folder != nil, active: tab.id == active, widths: widths,
+                                   icons: browser.prefs.glyph == .icons)
         }
     }
 
@@ -2340,7 +2343,8 @@ enum StripItem: Identifiable {
     /// its own (TabBar's widths(in:)): a pin its own width, an open folder
     /// its name's, a shut one and each loose tab a share, a folder's tab
     /// shown under it a narrower share, a "more" its own width.
-    static func widths(_ items: [StripItem], active: Tab.ID?, open: Set<String>, room: CGFloat) -> StripWidths {
+    static func widths(_ items: [StripItem], active: Tab.ID?, open: Set<String>, room: CGFloat,
+                       icons: Bool) -> StripWidths {
         var outer = 0
         var inner = 0
         var fixed: CGFloat = 0
@@ -2368,24 +2372,38 @@ enum StripItem: Identifiable {
                                        activeInside: activeInside, activeOutside: activeOutside)
         widths.content = fixed + items.reduce(0) { total, item in
             guard case .tab(let tab, let folder) = item else { return total }
-            return total + width(tab, folder: folder != nil, active: tab.id == active, widths: widths)
+            return total + width(tab, folder: folder != nil, active: tab.id == active, widths: widths, icons: icons)
         }
         return widths
     }
 
     /// A tab's pill in the row: as wide as its title, and never wider than
     /// the share of the room it was given. A pin is its square.
-    static func width(_ tab: Tab, folder: Bool, active: Bool, widths: StripWidths) -> CGFloat {
+    static func width(_ tab: Tab, folder: Bool, active: Bool, widths: StripWidths, icons: Bool) -> CGFloat {
         if tab.pin != nil { return Metrics.pinWidth }
         let share = folder ? (active ? widths.activeInner : widths.inner)
                            : (active ? widths.activeOuter : widths.outer)
-        return min(share, StripWidths.titleWidth(tab.awayFromHome ? tab.awayLabel : tab.rowLabel))
+        let title = tab.awayFromHome ? tab.awayLabel : tab.rowLabel
+        return min(share, StripWidths.titleWidth(title, mark: tab.saysMark(icons: icons)))
     }
 }
 
 extension EnvironmentValues {
     /// The room along the top the tabs drawn here stand in, if any.
     @Entry var stripRoom: KeySky.Anchor? = nil
+}
+
+extension Tab {
+    /// Something stands in the tab's mark: the site's icon, a blank tab's
+    /// globe, or a badge the slot carries (a call's camera, a parked ask).
+    /// A page that gave no icon and has none of these says nothing there,
+    /// and its title starts at the pill's own inset, with no letter in a
+    /// square standing in for a site that has no icon.
+    func saysMark(icons: Bool) -> Bool {
+        guard icons else { return true }
+        return isBlank || displayIcon != nil || (offer?.parked == true || asks.first?.parked == true
+            || handoff != nil || camera != .none || microphone != .none)
+    }
 }
 
 private struct TabPill: View, Equatable {
@@ -2480,6 +2498,9 @@ private struct TabPill: View, Equatable {
     /// tooltip, and ⌘W or the menu to close it, a cross on something this
     /// small would be what a click to pick the tab lands on.
     private var compact: Bool { !editing && !pinned && width < Metrics.tabTitled }
+    /// The mark's slot is filled: the site's icon, a blank tab's globe, or a
+    /// badge. Nothing when the page gave no icon.
+    private var saysMark: Bool { tab.saysMark(icons: glyph == .icons) }
 
     /// A pinned tab is a square, an edited one is a field, everything else is
     /// its share of what is left.
@@ -2619,30 +2640,30 @@ private struct TabPill: View, Equatable {
                 TabAddressField(browser: browser, tab: tab.id)
                     .frame(height: 16)
             } else {
-                if glyph == .icons {
+                if glyph == .icons, tab.isBlank {
+                    // Nowhere yet, so no site's mark, but still something
+                    // in the mark's place, so a new tab's title lines up
+                    // with every other one's.
+                    // A private one's is the mask, in the globe's place.
+                    keyed(Self.markSide, room: 5, worded: worded) {
+                        Symbol(tab.shy ? "incognito" : "globe", size: 11)
+                            .foregroundStyle(color)
+                            .frame(width: Self.markSide, height: Self.markSide)
+                    }
+                } else if glyph == .icons, let icon = tab.displayIcon {
                     // 6 points to the title, one of them kept clear.
                     keyed(Self.markSide, room: 5, worded: worded) {
-                        if tab.isBlank {
-                            // Nowhere yet, so no site's mark, but still something
-                            // in the mark's place, so a new tab's title lines up
-                            // with every other one's.
-                            // A private one's is the mask, in the globe's place.
-                            Symbol(tab.shy ? "incognito" : "globe", size: 11)
-                                .foregroundStyle(color)
-                                .frame(width: Self.markSide, height: Self.markSide)
-                        } else {
-                            // Its number while ⌘ is held, as a pin's (KeyNumbers).
-                            PinNumber(browser: browser, tab: tab, size: Self.markSide * 12 / 16, tint: color) {
-                                Mark(icon: tab.displayIcon, letter: tab.monogram, size: Self.markSide, corner: Self.markCorner)
-                            }
-                            .frame(width: Self.markSide, height: Self.markSide)
+                        // Its number while ⌘ is held, as a pin's (KeyNumbers).
+                        PinNumber(browser: browser, tab: tab, size: Self.markSide * 12 / 16, tint: color) {
+                            Mark(icon: icon, letter: tab.monogram, size: Self.markSide, corner: Self.markCorner)
                         }
+                        .frame(width: Self.markSide, height: Self.markSide)
                     }
                 } else if tab.offer?.parked == true || (tab.asks.first?.parked == true && !(worded && tab.wantsScreen)) || tab.handoff != nil || tab.camera != .none || tab.microphone != .none {
                     // Tabs without marks still get the key, the bubble and
                     // the dot, in front of the name.
                     keyed(15, room: 5, worded: worded) { EmptyView() }
-                } else {
+                } else if glyph != .icons {
                     LooseCount(tab: tab)
                 }
                 if tab.shy, browser.windowPurpose == .normal, !(glyph == .icons && tab.isBlank) {
@@ -2696,7 +2717,7 @@ private struct TabPill: View, Equatable {
         // The mark as far in from the tab's start as from its top and
         // bottom, as the cross's square is from its end; letters and the
         // field keep their 11.
-        .padding(.leading, glyph == .icons && !editing ? Self.markInset : 11)
+        .padding(.leading, glyph == .icons && !editing && saysMark ? Self.markInset : 11)
         .padding(.trailing, editing ? 11 : 7)
         .padding(.vertical, Density.current.tabPad)
         .frame(width: span, alignment: .leading)
