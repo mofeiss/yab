@@ -328,14 +328,33 @@ enum Vault {
         return [kSecClass as String: kSecClassInternetPassword, kSecValuePersistentRef as String: ref]
     }
 
-    /// One item's secret, by the two things that name it.
-    private static func secret(host: String, user: String) -> String? {
-        var out: CFTypeRef?
-        let query = identity(host: host, user: user).merging([
+    private static func secretQuery(host: String, user: String) -> CFDictionary {
+        identity(host: host, user: user).merging([
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
-        ]) { _, new in new }
-        let status = quietly { Keychain.copyMatching(query as CFDictionary, &out) }
+        ]) { _, new in new } as CFDictionary
+    }
+
+    typealias SecretRead = (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus
+
+    /// Only the login explicitly chosen in the Passwords window may ask for keychain access.
+    static func passwordForFill(host: String, user: String, read: SecretRead = Keychain.copyMatching,
+                                ask: SecretRead = Keychain.copyMatchingAsking) throws -> String {
+        let query = secretQuery(host: host, user: user)
+        var out: CFTypeRef?
+        var status = read(query, &out)
+        if status == errSecInteractionNotAllowed { status = ask(query, &out) }
+        guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
+        guard let data = out as? Data, let password = String(data: data, encoding: .utf8), !password.isEmpty else {
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(errSecDecode))
+        }
+        return password
+    }
+
+    private static func secret(host: String, user: String) -> String? {
+        var out: CFTypeRef?
+        let query = secretQuery(host: host, user: user)
+        let status = quietly { Keychain.copyMatching(query, &out) }
         guard status == errSecSuccess, let data = out as? Data else {
             if status != errSecItemNotFound, status != errSecInteractionNotAllowed { NSLog("Vault: keychain read failed (%d)", status) }
             return nil

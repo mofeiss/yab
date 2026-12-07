@@ -166,6 +166,17 @@ extension PasswordAutofillTests {
         #expect(try await web.evaluateJavaScript("window.sent") as? Int == 0)
     }
 
+    @Test @MainActor func manualPasteWritesOnlyIntoTheFocusedPasswordBox() async throws {
+        let (web, messages) = try await Self.page(Self.signIn)
+        for field in ["name", "pass"] {
+            _ = try await Self.focus(field, in: web, messages: messages)
+            let result = try await web.callAsyncJavaScript(Browser.pasteIntoPassword,
+                arguments: ["text": "fixture"], in: nil, contentWorld: .page)
+            #expect(result as? Bool == (field == "pass"))
+        }
+        #expect(try await web.evaluateJavaScript("document.getElementById('name').value === '' && document.getElementById('pass').value === 'fixture' && window.sent === 0") as? Bool == true)
+    }
+
     @Test @MainActor func onlyAPressOnTheFilledNameAsksForAllAccounts() async throws {
         let (web, messages) = try await Self.page(Self.signIn)
         let window = NSWindow(contentRect: web.bounds, styleMask: .borderless, backing: .buffered, defer: false)

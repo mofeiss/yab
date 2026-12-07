@@ -3650,12 +3650,16 @@ final class Browser: NSObject, ObservableObject, Relaying {
         return true
     }
 
-    func savedPasswordChanged() {
+    func invalidateSavedLoginLookup() {
         savedLoginsRevision &+= 1
         kept = nil
         suggesting = nil
         pickedInto = nil
         loginWaiting = nil
+    }
+
+    func savedPasswordChanged() {
+        invalidateSavedLoginLookup()
         if prefs.usesYabPasswords, let tab = active, let spot = tab.fieldSpot {
             tab.onField?(tab, spot)
         }

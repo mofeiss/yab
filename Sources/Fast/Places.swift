@@ -1591,6 +1591,29 @@ extension Browser {
         }
     }
 
+    private func selectedPassword(_ entry: Vault.Entry, for tab: Tab, action: LoginGoes) -> String? {
+        guard let (form, current) = formTab(), current === tab, loginGoes(entry) == action else { return nil }
+        let address = tab.address
+        do {
+            let password = try Vault.passwordForFill(host: entry.host, user: entry.user)
+            guard tab.address == address, let (target, current) = formTab(), current === tab,
+                  target.origin == form.origin, loginGoes(entry) == action else {
+                announce("The sign-in page changed", mark: "key")
+                return nil
+            }
+            invalidateSavedLoginLookup()
+            return password
+        } catch {
+            let failure = error as NSError
+            let alert = NSAlert()
+            alert.messageText = "Couldn't read this saved password"
+            alert.informativeText = "\(failure.localizedDescription) (\(failure.code))"
+            if let window = NSApp.keyWindow { alert.beginSheetModal(for: window) }
+            else { announce(alert.messageText, mark: "key") }
+            return nil
+        }
+    }
+
     private func loginActions(_ entry: Vault.Entry) -> [FieldAction] {
         var out: [FieldAction] = []
         let copy = FieldAction(id: "copy", title: "Copy Password", keys: Keymap.shared.text(.fieldCopy), symbol: "yab.copyframe.key", group: 1) {
@@ -1603,7 +1626,7 @@ extension Browser {
         case .fills:
             if let (_, tab) = formTab() {
                 out.append(FieldAction(id: "fill", title: "Fill Name and Password", symbol: "key") {
-                    guard let password = Vault.password(host: entry.host, user: entry.user) else { return }
+                    guard let password = self.selectedPassword(entry, for: tab, action: .fills) else { return }
                     self.close()
                     self.handBack(to: tab)
                     tab.namedAccount(entry.user)
@@ -1620,15 +1643,20 @@ extension Browser {
         case .pastes:
             if let (form, tab) = formTab() {
                 out.append(FieldAction(id: "fill", title: "Paste Password", symbol: "key") {
-                    guard let password = Vault.password(host: entry.host, user: entry.user) else { return }
+                    guard let password = self.selectedPassword(entry, for: tab, action: .pastes) else { return }
                     self.close()
                     Vault.proveToFill(on: form.host) { [weak self] proven in
                         guard proven == .yes else {
                             if proven == .cannot { self?.cantAskToFill() }
                             return
                         }
-                        self?.type(password, into: tab, origin: form.origin)
-                        Vault.touch(Login(host: entry.host, user: entry.user, password: "", used: entry.used))
+                        self?.pastePassword(password, into: tab, origin: form.origin) { pasted in
+                            if pasted {
+                                Vault.touch(Login(host: entry.host, user: entry.user, password: "", used: entry.used))
+                            } else {
+                                self?.announce("Select the password field again", mark: "key")
+                            }
+                        }
                     }
                 })
             }
@@ -2027,6 +2055,26 @@ extension Browser {
     /// Words typed into the box the caret is in, as the keyboard would: the
     /// page gets the keyboard back first, and only the page the field came
     /// up over takes them.
+    private func pastePassword(_ text: String, into tab: Tab, origin: String, done: @escaping (Bool) -> Void) {
+        guard let web = tab.builtPage else { done(false); return }
+        let address = tab.address
+        handBack(to: tab)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            guard self.offersAutofill(tab), tab.builtPage === web, tab.address == address,
+                  Tab.originOf(tab.address) == origin else { done(false); return }
+            web.call(Self.pasteIntoPassword, arguments: ["text": text], in: .yab) { result in
+                done((try? result.get()) as? Bool == true)
+            }
+        }
+    }
+
+    static let pasteIntoPassword = """
+    let box = document.activeElement;
+    while (box && box.shadowRoot && box.shadowRoot.activeElement) box = box.shadowRoot.activeElement;
+    if (!(box instanceof HTMLInputElement) || box.type !== 'password' || box.disabled || box.readOnly) return false;
+    return document.execCommand('insertText', false, text);
+    """
+
     func type(_ text: String, into tab: Tab, origin: String) {
         guard let web = tab.builtPage else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {

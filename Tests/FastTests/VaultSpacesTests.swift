@@ -22,6 +22,34 @@ struct VaultSpacesTests {
         Login(host: host, user: user, password: "pw-" + user, used: Date(timeIntervalSince1970: used), space: space)
     }
 
+    @Test func manualFillAsksOnlyForTheSelectedItemWhenInteractionIsRequired() throws {
+        for status in [errSecSuccess, errSecInteractionNotAllowed, errSecItemNotFound, errSecAuthFailed, errSecUserCanceled] {
+            var asks = 0
+            let secret = Data("fixture".utf8) as CFData
+            let read: Vault.SecretRead = { _, result in
+                if status == errSecSuccess { result?.pointee = secret }
+                return status
+            }
+            let ask: Vault.SecretRead = { query, result in
+                asks += 1
+                let attributes = query as NSDictionary
+                #expect(attributes[kSecAttrServer] as? String == "example.invalid")
+                #expect(attributes[kSecAttrAccount] as? String == "fixture")
+                #expect(attributes[kSecMatchLimit] as? String == kSecMatchLimitOne as String)
+                result?.pointee = secret
+                return errSecSuccess
+            }
+            do {
+                let value = try Vault.passwordForFill(host: "example.invalid", user: "fixture", read: read, ask: ask)
+                #expect(status == errSecSuccess || status == errSecInteractionNotAllowed)
+                #expect(value == "fixture")
+            } catch {
+                #expect((error as NSError).code == Int(status))
+            }
+            #expect(asks == (status == errSecInteractionNotAllowed ? 1 : 0))
+        }
+    }
+
     // MARK: tagging
 
     @Test func aNewLoginIsTaggedWithItsSpaceAndAnUpdateKeepsTheTag() {
