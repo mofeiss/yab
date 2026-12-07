@@ -129,8 +129,11 @@ if [ -z "${YAB_BUILD_LOCK_HELD:-}" ]; then
   # no compiler, so not the Mac-wide lock either, only this checkout's
   # build/.app.lock against another build writing the same build folder.
   # YAB_APP_CACHE=0 always compiles.
+  # The id is part of the key: a build beside the app that ships and one
+  # under its id are different apps from the same sources.
   if [ "$STEP" = "app" ] && [ "${YAB_APP_CACHE:-}" != 0 ] \
-    && APP_HIT="$(python3 scripts/runs/build_cache.py app-key "$CONFIG" "$ARCH_KEY" 2>/dev/null)" \
+    && APP_HIT="$(python3 scripts/runs/build_cache.py app-key \
+         "$CONFIG$([ "${YAB_SHIPPING_IDENTITY:-}" = 1 ] && echo " shipping")" "$ARCH_KEY" 2>/dev/null)" \
     && python3 scripts/runs/build_cache.py app-valid "$APP_HIT"; then
     exec lockf -k build/.app.lock env YAB_BUILD_LOCK_HELD=app-cache YAB_APP_HIT="$APP_HIT" bash "$0" "$@"
   fi
