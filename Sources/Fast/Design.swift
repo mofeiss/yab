@@ -503,12 +503,11 @@ enum Metrics {
     /// The band left at the top when there is no strip: just enough for the
     /// traffic lights to sit in, and nothing else.
     static let bare: CGFloat = 34
-    /// Tabs are a fixed width rather than the width of their titles, so the
-    /// cross always lands in the same place and the row never rearranges
-    /// itself while you read it. They give way when there are too many:
-    /// narrower than tabTitled they show their site's mark alone, and they
-    /// stop at tabMinWidth, the mark and its air. Past that the row scrolls,
-    /// inside its own edges.
+    /// A tab is as wide as its title, up to this, so a short name leaves no
+    /// blank pill and a long one is cut by its fade rather than widening the
+    /// row. They give way when there are too many: narrower than tabTitled
+    /// they show their site's mark alone, and they stop at tabMinWidth, the
+    /// mark and its air. Past that the row scrolls, inside its own edges.
     static let tabWidth: CGFloat = 186
     static let tabTitled: CGFloat = 80
     static let tabMinWidth: CGFloat = 36

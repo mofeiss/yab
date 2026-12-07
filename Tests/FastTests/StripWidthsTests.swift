@@ -51,6 +51,13 @@ struct StripWidthsTests {
         #expect(open.content <= 800)
     }
 
+    @Test func aTabIsAsWideAsItsTitle() {
+        #expect(StripWidths.titleWidth("") == Metrics.tabTitled)
+        #expect(StripWidths.titleWidth("Google") > Metrics.tabTitled)
+        #expect(StripWidths.titleWidth("Google") < Metrics.tabWidth)
+        #expect(StripWidths.titleWidth(String(repeating: "long ", count: 40)) == Metrics.tabWidth)
+    }
+
     @Test func severalFoldersShareInnerWidth() {
         let widths = solve(50 + 3 * 186 + 4 * 100, inner: 4)
         #expect(widths.inner == 100)

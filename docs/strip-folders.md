@@ -48,16 +48,16 @@ An open folder is **one wash** around its pill and its tabs. Its tabs are
 - **Inside, the tabs are tabs.** The tab you're on keeps its own surface, a
   lighter pill on the wash. Hover, the cross, playing sound, a pair joined,
   all as anywhere else.
-- **The pill hugs its name while open.** Shut, it is a tab's width as
-  before, with the count. Open, it is as wide as its mark, its name and its
-  insets, never wider than a tab, and the count is gone: the tabs are there
-  to count. That change of width, on the same clock as the tabs coming out,
-  is what says "open" (P1 in family-values-motion: the size change is the
-  signal).
-- **At icon-only widths**, a shut folder keeps its folder mark and the first
-  letter of its name. Resting on its pill opens the same delayed hover card
-  as a tab: full name, count, and up to six tab titles with their marks, then
-  "N more". The card uses the existing light and dark glance surface.
+- **The pill hugs its name, shut and open.** It is as wide as its mark, its
+  name and its insets, never wider than a tab. Opening keeps the pill's width
+  and grows the wash around it: the tabs coming out are what says "open"
+  (P1 in family-values-motion).
+- **A shut pill keeps its name** however full the row is: it gives no room,
+  the tabs do. At icon-only widths a tab is its mark alone; a shut folder is
+  still its name.
+  Resting on its pill opens the same delayed hover card as a tab: full name,
+  count, and up to six tab titles with their marks, then "N more". The card
+  uses the existing light and dark glance surface.
 - **Shut with a tab shown.** The tab you're on in a shut folder, or an
   agent's tab asking, stays out next to the pill, as it does now. It's inside
   the capsule: the wash takes the pill and that one tab. So wherever a folder's
@@ -71,8 +71,11 @@ Nothing else changes: pins, the stroke after the kept, the plus, the doors.
 
 ## Widths
 
-Two widths instead of one: `outer` for loose tabs and shut folders' pills,
-`inner` for a tab shown inside a folder. They're worked out by
+A tab is as wide as its title, between `tabTitled` and `tabWidth`
+(`StripWidths.titleWidth`), so a short name leaves no blank pill. On top of
+that, two widths instead of one: `outer` for loose tabs, `inner` for a tab
+shown inside a folder. A folder's pill, shut or open, is its name's width
+apart from them. They're worked out by
 `StripWidths.solve`, a pure function of the room, the pins, how many outer
 and inner there are, the folder pills hugging their names, the stroke, and
 any extra room for a tab being edited.
@@ -106,7 +109,7 @@ in this move goes on it, so the whole row moves as one.
 | What | Opening | Shutting |
 | --- | --- | --- |
 | The capsule's trailing edge | grows, 0.22 s, curve (0.2, 0.8, 0.2, 1) | 0.14 s ease out |
-| The pill's width (tab ⇄ its name) and the count | same clock, the count fades out | same clock, the count fades in |
+| The pill's width | none: it hugs its name shut and open | none |
 | The folder's tabs | unfold from the pill's end, faded in, 30 ms apart, as now | fade in 0.1 s and fold, together |
 | The tabs after the folder | slide by on the same clock, **same width** | slide back |
 | Outer width, only when the row is full (step 3 or 5) | same clock | same clock |

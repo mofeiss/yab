@@ -421,7 +421,8 @@ struct NestPill: View {
         return value == .black ? nil : value
     }
     private var color: Color { tint?.ink(dark: colorScheme == .dark) ?? Palette.strong(on: tone) }
-    private var compact: Bool { !nest.open && width < Metrics.tabTitled }
+    /// Shut and narrower than its name needs: its mark and its first letter.
+    private var compact: Bool { !nest.open && width < StripWidths.pillWidth(nest.name) }
 
     var body: some View {
         let _ = StripRenderMeter.folder()

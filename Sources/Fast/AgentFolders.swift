@@ -2724,7 +2724,8 @@ struct FolderPill: View {
     /// Open, as the row says, but a sealed one never.
     private var unfolded: Bool { open && !folder.sealed }
     private var color: Color { asking || hovering || unfolded || compact ? Palette.strong(on: tone) : Palette.muted(on: tone) }
-    private var compact: Bool { !unfolded && width < Metrics.tabTitled }
+    /// Shut and narrower than its name needs: its mark and its first letter.
+    private var compact: Bool { !unfolded && width < StripWidths.pillWidth(Folders.title(folder.id)) }
     /// Resting on a sealed one says its step in words: its pages aren't
     /// shown.
     private var tip: String {

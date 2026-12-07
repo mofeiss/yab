@@ -345,12 +345,12 @@ struct TabBar: View {
                                         let going = (dragging != nil || carrying != nil) && moving[folder.id] == nil
                                         Group {
                                             if let nest = folder.nest {
-                                                NestPill(browser: browser, nest: nest, count: folder.members.count, width: folderWidth(folder, widths: widths),
+                                                NestPill(browser: browser, nest: nest, count: folder.members.count, width: folderWidth(folder),
                                                          aimed: (dragging != nil && plan?.into == nest.id) || carrying?.into == nest.id, over: folder.over)
                                                     .gesture(nestReorder(nest, each: each, widths: widths))
                                                     .allowsWindowActivationEvents()
                                             } else {
-                                                FolderPill(browser: browser, folder: folder, open: folders.isOpen(folder.id), width: folderWidth(folder, widths: widths))
+                                                FolderPill(browser: browser, folder: folder, open: folders.isOpen(folder.id), width: folderWidth(folder))
                                             }
                                         }
                                         .padding(.trailing, Metrics.tabGap)
@@ -683,7 +683,7 @@ struct TabBar: View {
         ForEach(folders.empties) { nest in
             let going = dragging != nil && moving[nest.key] == nil
             NestPill(browser: browser, nest: nest, count: 0,
-                     width: nest.open ? StripWidths.pillWidth(nest.name) : widths.outer,
+                     width: StripWidths.pillWidth(nest.name),
                      aimed: dragging != nil && plan?.into == nest.id)
                 .padding(.trailing, Metrics.tabGap)
                 .offset(x: moving[nest.key] ?? 0)
@@ -701,15 +701,13 @@ struct TabBar: View {
         }
     }
 
-    private func folderWidth(_ folder: Folders.Folder, widths: StripWidths?) -> CGFloat {
-        guard folders.isOpen(folder.id) else { return widths?.outer ?? Metrics.tabWidth }
-        return StripWidths.pillWidth(folder.nest?.name ?? Folders.title(folder.id))
+    /// A folder's pill, shut as well as open: as wide as its name.
+    private func folderWidth(_ folder: Folders.Folder) -> CGFloat {
+        StripWidths.pillWidth(folder.nest?.name ?? Folders.title(folder.id))
     }
 
     private func tabWidth(_ tab: Tab, place: Folders.Place?, widths: StripWidths) -> CGFloat {
-        if tab.pin != nil { return Metrics.pinWidth }
-        guard place != nil else { return tab.id == browser.activeID ? widths.activeOuter : widths.outer }
-        return tab.id == browser.activeID ? widths.activeInner : widths.inner
+        StripItem.width(tab, folder: place != nil, active: tab.id == browser.activeID, widths: widths)
     }
 
     // MARK: - the pins ahead of the capsule
@@ -827,7 +825,7 @@ struct TabBar: View {
             guard folders.isOpen(folder.id) || !shown.isEmpty else { continue }
             let arriving = folder.nest?.id == plan?.nest && !carried
                 ? dragging.flatMap { layout.tabs[$0] }.map { $0 + widths.inner } : nil
-            let end = max(start + folderWidth(folder, widths: widths),
+            let end = max(start + folderWidth(folder),
                           max(shown.max() ?? 0, arriving ?? 0))
             spans.append(CapsuleSpan(id: folder.id, start: start, width: end - start))
         }
@@ -1018,7 +1016,7 @@ struct TabBar: View {
         func empties() {
             for nest in empty {
                 made[nest.key] = x
-                x += (nest.open ? StripWidths.pillWidth(nest.name) : widths?.outer ?? each) + Metrics.tabGap
+                x += StripWidths.pillWidth(nest.name) + Metrics.tabGap
             }
         }
         for tab in order {
@@ -1049,7 +1047,7 @@ struct TabBar: View {
                 for key in place.keys where made[key] == nil {
                     made[key] = x
                     let folder = folders.folder(key)
-                    x += folder.map { folderWidth($0, widths: widths) } ?? each
+                    x += folder.map { folderWidth($0) } ?? each
                     x += Metrics.tabGap
                 }
                 tabs[tab.id] = x
@@ -1057,9 +1055,8 @@ struct TabBar: View {
             }
             tabs[tab.id] = x
             let folderTab = place != nil && !pinned
-            let width = pinned ? Metrics.pinWidth : folderTab
-                ? (tab.id == browser.activeID ? widths?.activeInner : widths?.inner) ?? each
-                : (tab.id == browser.activeID ? widths?.activeOuter : widths?.outer) ?? each
+            let width = pinned ? Metrics.pinWidth
+                : widths.map { StripItem.width(tab, folder: folderTab, active: tab.id == browser.activeID, widths: $0) } ?? each
             x += width + Metrics.tabGap
             if tab.id != out, let place = folders.place(of: tab), place.more > 0 {
                 x += StripWidths.moreWidth + Metrics.tabGap
@@ -1628,7 +1625,8 @@ struct TabBar: View {
         // other tabs keep theirs until it is let go.
         if let id = dragging, let plan, let tab = browser.tabs.first(where: { $0.id == id }),
            plan.pinned != (tab.pin != nil) {
-            total += plan.pinned ? Metrics.pinWidth - widths.outer : widths.outer - Metrics.pinWidth
+            let shape = tabWidth(tab, place: folders.place(of: tab), widths: widths)
+            total += plan.pinned ? Metrics.pinWidth - shape : shape - Metrics.pinWidth
         }
         return total
     }
@@ -1667,13 +1665,11 @@ struct TabBar: View {
         var pills = pinned
         for folder in folders.folders {
             pills += 1
-            if folders.isOpen(folder.id) {
-                fixed += StripWidths.pillWidth(folder.nest?.name ?? Folders.title(folder.id))
-            } else { outer += 1 }
+            fixed += StripWidths.pillWidth(folder.nest?.name ?? Folders.title(folder.id))
         }
         for nest in folders.empties {
             pills += 1
-            if nest.open { fixed += StripWidths.pillWidth(nest.name) } else { outer += 1 }
+            fixed += StripWidths.pillWidth(nest.name)
         }
         for tab in browser.tabs where tab.pin == nil {
             if let place = folders.place(of: tab) {
@@ -1686,9 +1682,17 @@ struct TabBar: View {
         }
         fixed += CGFloat(max(0, pills - 1)) * Metrics.tabGap
         if stroked { fixed += KeptDivider.width + Metrics.tabGap }
-        return StripWidths.solve(room: room(in: strip), outer: outer, inner: inner,
-                                 fixed: fixed, activeInside: browser.active.map { folders.place(of: $0)?.shown == true } ?? false,
-                                 activeOutside: browser.active.map { $0.pin == nil && folders.place(of: $0) == nil } ?? false)
+        var widths = StripWidths.solve(room: room(in: strip), outer: outer, inner: inner,
+                                       fixed: fixed, activeInside: browser.active.map { folders.place(of: $0)?.shown == true } ?? false,
+                                       activeOutside: browser.active.map { $0.pin == nil && folders.place(of: $0) == nil } ?? false)
+        // A tab is as wide as its title, never wider than the share it was
+        // given: the row is as wide as what the tabs come to.
+        widths.content = fixed + browser.tabs.reduce(0) { total, tab in
+            // A tab inside a shut folder is not in the row.
+            guard tab.pin == nil, folders.place(of: tab)?.shown != false else { return total }
+            return total + tabWidth(tab, place: folders.place(of: tab), widths: widths)
+        }
+        return widths
     }
 
     private func widths(for items: [StripItem], active: Tab.ID?, room: CGFloat) -> StripWidths {
@@ -2076,12 +2080,10 @@ private struct StripComing: View {
         switch item {
         case .stroke: return KeptDivider.width
         case .folder(let folder):
-            return Folders.isOpen(folder, among: folders.open) ? StripWidths.pillWidth(StripItem.name(folder)) : widths.outer
+            return StripWidths.pillWidth(StripItem.name(folder))
         case .more: return StripWidths.moreWidth
         case .tab(let tab, let folder):
-            if tab.pin != nil { return Metrics.pinWidth }
-            if folder != nil { return tab.id == active ? widths.activeInner : widths.inner }
-            return tab.id == active ? widths.activeOuter : widths.outer
+            return StripItem.width(tab, folder: folder != nil, active: tab.id == active, widths: widths)
         }
     }
 
@@ -2347,8 +2349,7 @@ enum StripItem: Identifiable {
         for item in items {
             switch item {
             case .stroke: fixed += KeptDivider.width
-            case .folder(let folder):
-                if Folders.isOpen(folder, among: open) { fixed += StripWidths.pillWidth(name(folder)) } else { outer += 1 }
+            case .folder(let folder): fixed += StripWidths.pillWidth(name(folder))
             case .more: fixed += StripWidths.moreWidth
             case .tab(let tab, let folder):
                 if tab.pin != nil {
@@ -2363,8 +2364,22 @@ enum StripItem: Identifiable {
             }
         }
         fixed += CGFloat(max(0, items.count - 1)) * Metrics.tabGap
-        return StripWidths.solve(room: room, outer: outer, inner: inner, fixed: fixed,
-                                 activeInside: activeInside, activeOutside: activeOutside)
+        var widths = StripWidths.solve(room: room, outer: outer, inner: inner, fixed: fixed,
+                                       activeInside: activeInside, activeOutside: activeOutside)
+        widths.content = fixed + items.reduce(0) { total, item in
+            guard case .tab(let tab, let folder) = item else { return total }
+            return total + width(tab, folder: folder != nil, active: tab.id == active, widths: widths)
+        }
+        return widths
+    }
+
+    /// A tab's pill in the row: as wide as its title, and never wider than
+    /// the share of the room it was given. A pin is its square.
+    static func width(_ tab: Tab, folder: Bool, active: Bool, widths: StripWidths) -> CGFloat {
+        if tab.pin != nil { return Metrics.pinWidth }
+        let share = folder ? (active ? widths.activeInner : widths.inner)
+                           : (active ? widths.activeOuter : widths.outer)
+        return min(share, StripWidths.titleWidth(tab.awayFromHome ? tab.awayLabel : tab.rowLabel))
     }
 }
 
